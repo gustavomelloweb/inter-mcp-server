@@ -54,6 +54,12 @@ const MUTATIONS = [
   ["Inter: aviso de pasta sincronizada", "src/inter-auth.ts", "if (SYNCED_FOLDER.test(path)) {", "if (false) {"],
   ["Inter: aviso de chmod", "src/inter-auth.ts", "(statSync(paths.keyPath).mode & 0o077) !== 0", "false"],
   ["Inter: mensagem de arquivo sem a pasta", "src/inter-auth.ts", "const name = basename(path);", "const name = path;"],
+  ["extrato: limite de 90 dias", "src/tools/conta.ts", "periodProblem(data_inicio, data_fim, 90)", "periodProblem(data_inicio, data_fim, 9000)"],
+  ["extrato: título de terceiros sanitizado", "src/tools/conta.ts", "titulo: sanitizeExternalText(t.titulo, 200),", "titulo: t.titulo ?? \"\","],
+  ["extrato: Markdown seguro", "src/tools/conta.ts", "${markdownSafe(m.titulo || \"-\")}", "${m.titulo || \"-\"}"],
+  ["saldo: data futura recusada", "src/tools/conta.ts", "data > today() ? `A data ${data} está no futuro.`", "false ? `A data ${data} está no futuro.`"],
+  ["diagnóstico: alerta de escopo excessivo", "src/tools/conta.ts", "if (excess.length > 0) {", "if (false) {"],
+  ["diagnóstico: conta mascarada", "src/tools/conta.ts", "return conta ? `****${conta.slice(-4)}` : null;", "return conta ?? null;"],
   ["Inter: caminho absoluto obrigatório", "src/config.ts", ".refine(value => value.startsWith(\"~/\") || isAbsolute(value),", ".refine(() => true,"],
   ["segmento de caminho seguro", "src/http-client.ts", "|| isUnsafeSegment(value)", ""],
   [

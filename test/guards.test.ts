@@ -12,6 +12,7 @@ import {
   requiresConfirmation,
   UNCERTAIN_WINDOW_MS
 } from "../src/guards.js";
+import { ApiError } from "../src/http-client.js";
 import { textResult } from "../src/output.js";
 
 const args = { customer_id: "cus_1", value: 10 };
@@ -187,5 +188,60 @@ describe("confirmOrPreview (modo token)", () => {
     const result = (await confirmOrPreview({ ...base(), mode: "elicitation", args: { ...args }, execute })) as { isError?: boolean };
     expect(result.isError).toBe(true);
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Cobertura do fluxo de confirmação SEM tools R2/R3 registradas (a v0.1 só lê). Garante que as
+ * proteções do template seguem testadas para a v0.2 (cancelar/baixar) e a v0.3 (emitir).
+ */
+describe("confirmOrPreview: elicitation e escritas incertas", () => {
+  /** Contexto de cliente COM elicitation, simulando a resposta do usuário ao formulário. */
+  function elicitCtx(confirm: boolean | undefined, state: string | undefined): { ctx: ServerContext; server: McpServer } {
+    const inputResponses = confirm === undefined ? undefined : { confirm: { action: "accept", content: { confirm } } };
+    const ctx = { mcpReq: { envelope: undefined, inputResponses, requestState: () => state } } as unknown as ServerContext;
+    const server = { server: { getClientCapabilities: () => ({ elicitation: { form: {} } }) } } as unknown as McpServer;
+    return { ctx, server };
+  }
+  const preview = { operation: "cancelar boleto", fields: [["Código", "abc"]] as [string, string][] };
+
+  it("pergunta ao usuário e só executa com confirm: true", async () => {
+    const service = createConfirmationService({});
+    const execute = vi.fn((_c: { nonce: string }) => Promise.resolve(textResult("feito")));
+    const ask = elicitCtx(undefined, undefined);
+    const first = (await confirmOrPreview({ service, tool: "t", args: { ...args }, environment: "sandbox", mode: "elicitation", ...ask, preview, execute })) as {
+      requestState?: string;
+    };
+    expect(execute).not.toHaveBeenCalled();
+    const state = JSON.stringify(first).match(/"requestState":"([^"]+)"/)?.[1];
+    expect(state).toBeTruthy();
+
+    const no = elicitCtx(false, state);
+    const declined = (await confirmOrPreview({ service, tool: "t", args: { ...args }, environment: "sandbox", mode: "elicitation", ...no, preview, execute })) as {
+      content: { text: string }[];
+    };
+    expect(declined.content[0]?.text).toMatch(/não confirmou/);
+    expect(execute).not.toHaveBeenCalled();
+
+    const yes = elicitCtx(true, state);
+    await confirmOrPreview({ service, tool: "t", args: { ...args }, environment: "sandbox", mode: "elicitation", ...yes, preview, execute });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("escrita com resultado incerto fica registrada e a próxima prévia avisa, citando a referência", async () => {
+    const service = createConfirmationService({});
+    const { ctx, server } = plainCtx();
+    const base = { service, tool: "t", environment: "sandbox", mode: "token" as const, ctx, server, preview };
+    const failing = vi.fn(({ nonce }: { nonce: string }) =>
+      Promise.reject(new ApiError(504, "incerto", false, "inconclusive", { reference: `mcp-${nonce}` }))
+    );
+    const p1 = (await confirmOrPreview({ ...base, args: { ...args }, execute: failing })) as { content: { text: string }[] };
+    const token = /confirmation_token="([^"]+)"/.exec(p1.content[0]?.text ?? "")?.[1] ?? "";
+    await expect(confirmOrPreview({ ...base, args: { ...args, confirmation_token: token }, execute: failing })).rejects.toBeInstanceOf(ApiError);
+    expect(service.recentUncertain("t")).toHaveLength(1);
+    const reference = service.recentUncertain("t")[0]?.reference ?? "";
+    const p2 = (await confirmOrPreview({ ...base, args: { ...args }, execute: failing })) as { content: { text: string }[] };
+    expect(p2.content[0]?.text).toContain("ATENÇÃO");
+    expect(p2.content[0]?.text).toContain(reference);
   });
 });
