@@ -105,6 +105,8 @@ const MUTATIONS = [
   ["emitir: página cheia é incompleta", "src/tools/emissao.ts", " || parsed.cobrancas.length >= 100) incompleta = true;", ") incompleta = true;"],
   ["emitir: recusa clara libera o seu número", "src/tools/emissao.ts", "if (error instanceof ApiError && error.outcome === \"not_applied\") emitidas.delete(chave);", ""],
   ["alterar: alerta de queda grande de valor", "src/tools/emissao.ts", "...(mudaValor && (args.novo_valor ?? 0) < c.valorNominal / 2", "...(false"],
+  ["config: opção fora da lista continua erro", "src/config.ts", "return typeof v === \"string\" ? v.trim().toLowerCase() : v;", "return typeof v === \"string\" && ![\"sandbox\", \"production\", \"none\", \"standard\", \"high\"].includes(v.trim().toLowerCase()) ? undefined : typeof v === \"string\" ? v.trim().toLowerCase() : v;"],
+  ["config: só variáveis de pasta fixas são expandidas", "src/config.ts", "/^\\$\\{(HOME|DOWNLOADS|DOCUMENTS|DESKTOP)\\}(?=\\/|$)/", "/^\\$\\{([A-Z]+)\\}(?=\\/|$)/"],
   ["config: campo não preenchido do instalador vira vazio", "src/config.ts", " || /^\\$\\{user_config\\.[A-Za-z0-9_]+\\}$/.test(value.trim())", ""],
   ["diagnóstico: testa o token de escrita", "src/tools/conta.ts", "await inter.writeAuth.getToken();", ""],
   ["pagador: regras de conteúdo em cada campo", "src/tools/emissao.ts", "safeTextInput(min, max).refine(isSafePagadorTexto, { error: ERRO_TEXTO_PAGADOR });", "safeTextInput(min, max);"],

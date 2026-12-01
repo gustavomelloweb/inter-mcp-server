@@ -56,20 +56,22 @@ Fora do escopo: emissão em lote, desconto, editar pagador/multa/juros depois de
 
 ## 2. Instalar no Claude Desktop (pacote .mcpb)
 
-1. Dê dois cliques em `inter-mcp-server-v0.1.0.mcpb` (ou arraste para a janela do Claude Desktop; ou *Settings → Extensions → Advanced settings → Install Extension*).
+1. Dê dois cliques em `inter-mcp-server-v0.3.3.mcpb` (ou arraste para a janela do Claude Desktop; ou *Settings → Extensions → Advanced settings → Install Extension*).
 2. Preencha a tela de configuração:
 
 | Campo | O que colocar |
 |-------|---------------|
 | Client ID | Client ID da integração |
 | Client Secret | Client Secret (guardado de forma segura pelo app) |
-| Certificado (.crt) | o arquivo .crt da integração |
-| Chave privada (.key) | o arquivo .key da integração |
+| Certificado (.crt) | o arquivo .crt da integração (fora do OneDrive/iCloud) |
+| Chave privada (.key) | o arquivo .key da integração (fora do OneDrive/iCloud) |
 | Ambiente | `sandbox` (testes) ou `production` |
-| Conta corrente | só se a integração tiver mais de uma conta (números com dígito, sem zeros à esquerda) |
+| Conta corrente | em branco, a não ser que a integração tenha mais de uma conta (números com dígito, sem zeros à esquerda) |
 | Pasta dos PDFs | onde salvar boletos (padrão `~/Downloads/inter-boletos`) |
+| Nível de escrita | `none` (só consulta, padrão) ou `high` (emitir, alterar, cancelar e dar baixa, sempre com sua confirmação) |
+| Teto por cobrança (R$) | valor máximo de uma cobrança emitida ou alterada (padrão 5000) |
 
-3. Peça ao Claude: *"verifique a configuração do Inter"*. A resposta deve dizer **pronto**.
+3. Peça ao Claude: *"verifique a configuração do Inter"*. A resposta deve dizer **pronto**. Se disser **com problema**, ela mostra qual campo corrigir: ajuste na configuração da extensão e reinicie o Claude Desktop.
 
 Trocou certificado ou chave? Atualize os arquivos e reinicie o Claude Desktop.
 

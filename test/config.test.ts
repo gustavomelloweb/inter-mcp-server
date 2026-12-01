@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig } from "../src/config.js";
+import { ConfigError, expandInstallerVars, loadConfig } from "../src/config.js";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { configErrorText } from "../src/config-error-server.js";
 import { API_KEY_ENV, INTER_ENV } from "../src/constants.js";
 import { BASE_ENV, STRONG_TOKEN } from "./helpers.js";
 
@@ -160,5 +163,45 @@ describe("campos não preenchidos no instalador (.mcpb)", () => {
 
   it("marcador em campo obrigatório continua sendo erro", () => {
     expect(() => loadConfig({ ...BASE_ENV, INTER_CLIENT_SECRET: "${user_config.client_secret}" })).toThrow(/INTER_CLIENT_SECRET/);
+  });
+});
+
+describe("valores como o instalador (.mcpb) entrega", () => {
+  it("opções aceitam maiúsculas e espaços", () => {
+    const config = loadConfig({ ...BASE_ENV, MCP_ENV: " Sandbox ", WRITE_LEVEL: "High", CONFIRMATION_MODE: "Elicitation", LOG_LEVEL: "INFO" });
+    expect(config.mcpEnv).toBe("sandbox");
+    expect(config.writeLevel).toBe("high");
+    expect(config.confirmationMode).toBe("elicitation");
+  });
+
+  it("opção fora da lista continua sendo erro (não vira padrão)", () => {
+    expect(() => loadConfig({ ...BASE_ENV, MCP_ENV: "produção" })).toThrow(/MCP_ENV/);
+    expect(() => loadConfig({ ...BASE_ENV, WRITE_LEVEL: "alto" })).toThrow(/WRITE_LEVEL/);
+  });
+
+  it("${HOME}, ${DOWNLOADS}, ${DOCUMENTS} e ${DESKTOP} no início de um caminho são expandidos", () => {
+    expect(expandInstallerVars("${HOME}/Downloads/inter-boletos")).toBe(join(homedir(), "Downloads/inter-boletos"));
+    expect(expandInstallerVars("${DOWNLOADS}/inter-boletos")).toBe(join(homedir(), "Downloads", "inter-boletos"));
+    expect(expandInstallerVars("${DOCUMENTS}")).toBe(join(homedir(), "Documents"));
+    const config = loadConfig({ ...BASE_ENV, INTER_PDF_DIR: "${HOME}/Downloads/inter-boletos" });
+    expect(config.pdfDir).toBe(join(homedir(), "Downloads", "inter-boletos"));
+  });
+
+  it("outras variáveis ou no meio do caminho não são expandidas", () => {
+    expect(() => loadConfig({ ...BASE_ENV, INTER_PDF_DIR: "${PATH}/x" })).toThrow(/INTER_PDF_DIR/);
+    expect(() => loadConfig({ ...BASE_ENV, INTER_PDF_DIR: "${HOMEX}/x" })).toThrow(/INTER_PDF_DIR/);
+    expect(expandInstallerVars("/tmp/${HOME}/x")).toBe("/tmp/${HOME}/x");
+  });
+
+  it("texto de erro aponta o campo do instalador e não repete valores", () => {
+    let message = "";
+    try {
+      loadConfig({ ...BASE_ENV, MCP_ENV: "Produção-XYZ" });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    const text = configErrorText(message);
+    expect(text).toMatch(/campo "Ambiente"/);
+    expect(text).not.toContain("Produção-XYZ");
   });
 });

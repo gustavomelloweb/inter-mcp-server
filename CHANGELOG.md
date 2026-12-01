@@ -2,6 +2,14 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versionamento: [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.3] - 2026-12-01
+
+### Fixed
+- Instalação no Claude Desktop: com um valor de configuração fora do esperado, o servidor saía sem dizer o motivo (no macOS a mensagem se perdia) e o Claude Desktop mostrava só "Server disconnected". Agora o servidor continua no ar em modo de diagnóstico, com só `inter_verificar_configuracao`, que diz qual campo corrigir (sem repetir valores e sem falar com o Inter).
+- Ambiente, nível de escrita e modo de confirmação aceitam maiúsculas e espaços ("Sandbox", "High").
+- Caminhos que chegam do instalador como `${HOME}/...`, `${DOWNLOADS}/...`, `${DOCUMENTS}/...` ou `${DESKTOP}/...` são expandidos.
+- Erros de inicialização são escritos no log de forma síncrona.
+
 ## [0.3.2] - 2026-12-01
 
 ### Security

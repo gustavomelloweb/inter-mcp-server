@@ -21,14 +21,33 @@ const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](
 const blankToUndefined = (value: unknown): unknown =>
   typeof value === "string" && (value.trim() === "" || /^\$\{user_config\.[A-Za-z0-9_]+\}$/.test(value.trim())) ? undefined : value;
 
+/** Opção de lista: aceita maiúsculas e espaços em volta ("Sandbox ", "High"). */
+const option = (value: unknown): unknown => {
+  const v = blankToUndefined(value);
+  return typeof v === "string" ? v.trim().toLowerCase() : v;
+};
+
+/**
+ * Variáveis de pasta que o instalador (.mcpb) pode deixar sem expandir nos padrões, ex.: "${HOME}/Downloads/x".
+ * Só estes nomes fixos; qualquer outro "${...}" continua inválido.
+ */
+const PASTAS_DO_INSTALADOR: Record<string, string[]> = { HOME: [], DOWNLOADS: ["Downloads"], DOCUMENTS: ["Documents"], DESKTOP: ["Desktop"] };
+export function expandInstallerVars(value: string): string {
+  const trimmed = value.trim();
+  const match = /^\$\{(HOME|DOWNLOADS|DOCUMENTS|DESKTOP)\}(?=\/|$)/.exec(trimmed);
+  if (!match?.[1]) return trimmed;
+  return join(homedir(), ...(PASTAS_DO_INSTALADOR[match[1]] ?? []), trimmed.slice(match[0].length));
+}
+
 /** Caminho de arquivo/pasta local: absoluto ou começando com "~/" (o diretório de trabalho do cliente é imprevisível). */
-const localPath = z
+const localPathString = z
   .string({ error: "é obrigatório" })
   .max(1024, { error: "caminho longo demais" })
   // eslint-disable-next-line no-control-regex
   .refine(value => !/[\u0000-\u001f]/.test(value), { error: "contém caracteres de controle" })
   .refine(value => value.startsWith("~/") || isAbsolute(value), { error: "use um caminho absoluto (ou começando com ~/)" })
   .transform(value => normalize(value.startsWith("~/") ? join(homedir(), value.slice(2)) : value));
+const localPath = z.preprocess(value => (typeof value === "string" ? expandInstallerVars(value) : value), localPathString);
 
 const ConfigSchema = z.object({
   /** Client ID da integração do Inter (não é segredo, mas nunca é exibido por inteiro). */
@@ -60,8 +79,8 @@ const ConfigSchema = z.object({
     blankToUndefined,
     z.string({ error: "é obrigatória" }).min(8, { error: "parece curta demais para uma chave válida" })
   ),
-  mcpEnv: z.preprocess(blankToUndefined, z.enum(["sandbox", "production"]).default("sandbox")),
-  writeLevel: z.preprocess(blankToUndefined, z.enum(["none", "standard", "high"]).default("none")),
+  mcpEnv: z.preprocess(option, z.enum(["sandbox", "production"]).default("sandbox")),
+  writeLevel: z.preprocess(option, z.enum(["none", "standard", "high"]).default("none")),
   /**
    * Como operações R2/R3 são confirmadas:
    * - elicitation: só com confirmação humana pelo cliente (pergunta direta ao usuário, sem passar pelo modelo);
@@ -70,8 +89,8 @@ const ConfigSchema = z.object({
    * - token: sempre prévia + token (o modelo vê o token; a aprovação humana depende do prompt de permissão do cliente).
    * Padrão: elicitation em produção, auto em sandbox.
    */
-  confirmationMode: z.preprocess(blankToUndefined, z.enum(["elicitation", "auto", "token"]).optional()),
-  transport: z.preprocess(blankToUndefined, z.enum(["stdio", "http"]).default("stdio")),
+  confirmationMode: z.preprocess(option, z.enum(["elicitation", "auto", "token"]).optional()),
+  transport: z.preprocess(option, z.enum(["stdio", "http"]).default("stdio")),
   httpHost: z.preprocess(blankToUndefined, z.string().default("127.0.0.1")),
   httpPort: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).max(65_535).default(3000)),
   httpToken: z.preprocess(blankToUndefined, z.string().optional()),
@@ -80,7 +99,7 @@ const ConfigSchema = z.object({
     z.array(z.string().regex(HOSTNAME, { error: "use só nomes de host, sem esquema, porta ou caminho" })).default([])
   ),
   timeoutMs: z.preprocess(blankToUndefined, z.coerce.number().int().min(1_000).max(120_000).default(30_000)),
-  logLevel: z.preprocess(blankToUndefined, z.enum(["debug", "info", "warn", "error"]).default("info"))
+  logLevel: z.preprocess(option, z.enum(["debug", "info", "warn", "error"]).default("info"))
 });
 
 type ParsedConfig = z.infer<typeof ConfigSchema>;

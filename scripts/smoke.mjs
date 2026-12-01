@@ -40,11 +40,30 @@ async function withServer(env, fn) {
   }
 }
 
-// 1. Sem chave: precisa recusar iniciar, com mensagem clara e sem stack trace.
-const noKey = spawnSync(process.execPath, ["dist/index.js"], { env: { PATH: process.env.PATH ?? "" }, encoding: "utf8" });
-assert.equal(noKey.status, 1, "o servidor deveria recusar iniciar sem a chave");
-assert.match(noKey.stderr, new RegExp(keyEnv), "a mensagem deveria citar a variável da chave");
+// 1. Configuração inválida (sem chave): o servidor NÃO sai (o Claude Desktop só mostraria "Server disconnected").
+//    Sobe em modo de erro, com UMA tool que explica o que corrigir, cita a variável e não fala com a API.
+const noKey = spawnSync(process.execPath, ["dist/index.js"], { env: { PATH: process.env.PATH ?? "" }, encoding: "utf8", input: "", timeout: 10_000 });
+assert.match(noKey.stderr, new RegExp(keyEnv), "o stderr deveria citar a variável da chave");
 assert.equal(noKey.stdout, "", "nada pode ir para stdout");
+{
+  const client = new Client({ name: "smoke-test", version: "1.0.0" });
+  await client.connect(
+    new StdioClientTransport({ command: process.execPath, args: ["dist/index.js"], env: { PATH: process.env.PATH ?? "", MCP_ENV: "Produção" }, stderr: "pipe" })
+  );
+  try {
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map(tool => tool.name), [`${prefix}_verificar_configuracao`], "em modo de erro, só a tool de diagnóstico");
+    const result = await client.callTool({ name: `${prefix}_verificar_configuracao`, arguments: {} });
+    const text = result.content.map(item => item.text ?? "").join("\n");
+    assert.equal(result.isError, true);
+    assert.match(text, new RegExp(keyEnv), "o diagnóstico deveria citar a variável da chave");
+    assert.match(text, /MCP_ENV/, "o diagnóstico deveria citar o ambiente inválido");
+    assert.match(text, /campo "Ambiente"/, "o diagnóstico deveria citar o campo do instalador");
+    assert.doesNotMatch(text, /Produção/, "o diagnóstico não pode repetir valores configurados");
+  } finally {
+    await client.close();
+  }
+}
 
 // 2. Padrão (só leitura): nenhuma tool de escrita aparece.
 let readOnlyNames = [];
