@@ -2,6 +2,15 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versionamento: [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.1] - 2026-12-01
+
+### Security
+- Mensagem do boleto: as linhas são checadas também juntas (telefone, chave ou domínio dividido entre linhas) e "dominio. com" é recusado.
+- Busca de `seu_numero` repetido inclui cobranças vencidas ainda pagáveis (até 60 dias), em fatias de até 366 dias; página cheia sem indicação de última página conta como busca incompleta.
+
+### Fixed
+- Multa e juros enviados com 2 casas decimais.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added

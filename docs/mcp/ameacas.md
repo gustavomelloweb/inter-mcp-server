@@ -159,3 +159,5 @@ Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar c
 - **B3**: `INTER_VALOR_MAXIMO` recusa formato brasileiro com ponto de milhar ou vírgula.
 - **B4**: multa e juros com no máximo 2 casas; prévia avisa quando a multa passa de 2% para pessoa física (limite do CDC para consumidor).
 - **Rodada 2: APROVADO** (fingerprint e74cd9a0…c56c). Pendências para a 0.3.1 (baixas): N1 dígitos/domínio divididos entre linhas da mensagem; N2 cobrança vencida emitida há mais de 1 ano fora das janelas de busca; N3 página cheia sem `ultimaPagina` e arredondamento de multa/juros no corpo.
+
+- **0.3.1**: N1, N2 e N3 corrigidos (linhas da mensagem checadas juntas + "dominio. com"; janela de vencimento de hoje−60 a hoje+365 em duas fatias; página cheia = incompleta; taxas arredondadas).

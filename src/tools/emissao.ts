@@ -43,6 +43,8 @@ export function isSafeMensagem(v: string): boolean {
   if (!/^[A-Za-zÀ-ÖØ-öø-ÿ0-9 .,;:!?()%$+\-/'"ºª°]+$/.test(v)) return false;
   // Domínio: "palavra.palavra" colado, ou com espaço antes do ponto ("golpe . com"). Fim de frase ("Obrigado. Volte") passa.
   if (/[A-Za-zÀ-ÿ0-9]\.[A-Za-zÀ-ÿ]{2,}/.test(v) || /\s\.\s*[A-Za-zÀ-ÿ]{2,}/.test(v)) return false;
+  // "golpe. com": espaço só depois do ponto, seguido de terminação de domínio conhecida.
+  if (/[A-Za-zÀ-ÿ0-9]\.\s+(com|br|net|org|io|app|site|xyz|me|co|ly|link|info|online|store|shop|pay)\b/i.test(v)) return false;
   if ((v.match(/\d/g) ?? []).length >= 8) return false;
   if (/[0-9a-f]{4,}-[0-9a-f]{4,}/i.test(v)) return false;
   if (/\b(pix|chave|whats|whatsapp|zap|wpp|telegram|transfira|deposite|link)\b/i.test(v)) return false;
@@ -101,7 +103,9 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
     const hoje = today();
     const janelas = [
       { dataInicial: addDays(hoje, -365), dataFinal: hoje, filtrarDataPor: "EMISSAO" },
-      { dataInicial: hoje, dataFinal: addDays(hoje, 365), filtrarDataPor: "VENCIMENTO" }
+      // Vencidas ainda pagáveis (até 60 dias) e a vencer, em fatias de no máximo 366 dias (auditoria N2).
+      { dataInicial: addDays(hoje, -60), dataFinal: addDays(hoje, 305), filtrarDataPor: "VENCIMENTO" },
+      { dataInicial: addDays(hoje, 306), dataFinal: addDays(hoje, MAX_VENCIMENTO_DIAS), filtrarDataPor: "VENCIMENTO" }
     ];
     const achadas = new Map<string, z.infer<typeof CobrancaCompletaSchema>>();
     let incompleta = false;
@@ -113,7 +117,8 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
         signal
       });
       const parsed = parseUpstream(ListaPaginada, raw, "a lista de cobranças", { logger });
-      if (parsed.ultimaPagina === false || (parsed.totalPaginas ?? 1) > 1) incompleta = true;
+      // Página cheia sem indicação de última página também conta como incompleta (auditoria N3).
+      if (parsed.ultimaPagina === false || (parsed.totalPaginas ?? 1) > 1 || parsed.cobrancas.length >= 100) incompleta = true;
       for (const item of parsed.cobrancas) {
         if ((item.cobranca.seuNumero ?? "").toUpperCase() === seuNumero.toUpperCase()) achadas.set(item.cobranca.codigoSolicitacao, item);
       }
@@ -161,7 +166,15 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
         pagador: PagadorInput.describe("Dados de quem vai pagar"),
         multa_percentual: z.number().gt(0).max(10).multipleOf(0.01).optional().describe("Multa por atraso, em % (ex.: 2). Omita para sem multa"),
         juros_percentual_mes: z.number().gt(0).max(10).multipleOf(0.01).optional().describe("Juros de mora ao mês, em % (ex.: 1). Omita para sem juros"),
-        mensagem: z.array(linhaMensagem).min(1).max(5).optional().describe("Até 5 linhas de 78 caracteres impressas no boleto"),
+        mensagem: z
+          .array(linhaMensagem)
+          .min(1)
+          .max(5)
+          // Telefone, chave ou domínio dividido entre linhas: o boleto impresso junta tudo (auditoria N1).
+          .refine(linhas => isSafeMensagem(linhas.join(" ")), {
+            error: "as linhas juntas formam um telefone, número longo, chave ou endereço: use só texto simples"
+          })
+          .optional().describe("Até 5 linhas de 78 caracteres impressas no boleto"),
         confirmation_token: confirmationTokenSchema
       }),
       annotations: annotationsFor("R2")
@@ -209,8 +222,8 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
           ...(p.telefone ? { ddd: p.telefone.slice(0, 2), telefone: p.telefone.slice(2) } : {})
         },
         // Sem multa/juros o objeto fica de fora: o Inter recusa NAOTEMMULTA e ISENTO.
-        ...(args.multa_percentual ? { multa: { codigo: "PERCENTUAL", taxa: args.multa_percentual } } : {}),
-        ...(args.juros_percentual_mes ? { mora: { codigo: "TAXAMENSAL", taxa: args.juros_percentual_mes } } : {}),
+        ...(args.multa_percentual ? { multa: { codigo: "PERCENTUAL", taxa: Math.round(args.multa_percentual * 100) / 100 } } : {}),
+        ...(args.juros_percentual_mes ? { mora: { codigo: "TAXAMENSAL", taxa: Math.round(args.juros_percentual_mes * 100) / 100 } } : {}),
         ...(args.mensagem ? { mensagem: Object.fromEntries(args.mensagem.map((linha, i) => [`linha${i + 1}`, linha])) } : {})
       };
       const endereco = [p.endereco, p.numero, p.complemento, p.bairro, `${p.cidade}/${p.uf}`, `CEP ${p.cep.slice(0, 5)}-${p.cep.slice(5)}`]

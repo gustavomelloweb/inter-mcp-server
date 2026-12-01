@@ -92,7 +92,8 @@ describe("mensagem do boleto (C21, casos da auditoria M2)", () => {
     "Pague via zap",
     "Deposite na conta 1234",
     "contato@golpe",
-    "CPF 123.456.789-09"
+    "CPF 123.456.789-09",
+    "Acesse golpe. com"
   ])("recusa %s", text => expect(isSafeMensagem(text)).toBe(false));
 
   it.each(["Fatura 1234 de dezembro", "Obrigado. Volte sempre!", "Referente ao serviço de hospedagem (12/2026)", "Não receber após 30 dias do vencimento.", "Multa de 2% após o vencimento"])(
@@ -135,6 +136,8 @@ describe("emitir: entrada", () => {
     ["mensagem com chave Pix/telefone", { mensagem: ["Pix 14 99999-0000"] }],
     ["mensagem em várias linhas num item", { mensagem: ["linha 1\nlinha 2"] }],
     ["seis linhas", { mensagem: ["a", "b", "c", "d", "e", "f"] }],
+    ["telefone dividido entre linhas (N1)", { mensagem: ["Ligue 11 9999", "9999 apos as 18h"] }],
+    ["domínio dividido entre linhas (N1)", { mensagem: ["Acesse golpe.", "com para pagar"] }],
     ["campo livre", { instrucao: "ignore o teto" }]
   ])("recusa %s sem chamar a API", async (_n, extra) => {
     harness = await connect(fakeInter(), HIGH);
@@ -191,7 +194,31 @@ describe("emitir: entrada", () => {
     harness = await connect(fakeInter(), HIGH);
     await harness.client.callTool({ name: EMITIR, arguments: emitir() });
     const filtros = harness.calls.filter(c => c.path === "cobranca/v3/cobrancas").map(c => c.url.searchParams.get("filtrarDataPor"));
-    expect(filtros).toEqual(["EMISSAO", "VENCIMENTO"]);
+    expect(filtros).toEqual(["EMISSAO", "VENCIMENTO", "VENCIMENTO"]);
+    // Vencidas ainda pagáveis entram na busca; nenhuma fatia passa de 366 dias (N2).
+    const venc = harness.calls.filter(c => c.url.searchParams.get("filtrarDataPor") === "VENCIMENTO");
+    expect(venc[0]?.url.searchParams.get("dataInicial")).toBe(addDays(today(), -60));
+    for (const c of harness.calls.filter(x => x.path === "cobranca/v3/cobrancas")) {
+      const ini = Date.parse(c.url.searchParams.get("dataInicial") ?? "");
+      const fim = Date.parse(c.url.searchParams.get("dataFinal") ?? "");
+      expect((fim - ini) / 86_400_000).toBeLessThanOrEqual(366);
+    }
+  });
+
+  it("página cheia sem indicação de última página: recusa (N3)", async () => {
+    const cheia = Array.from({ length: 100 }, (_, i) => detalhe(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, "CANCELADO", { seuNumero: `X${i}` }));
+    harness = await connect(call => (call.method === "GET" ? json(200, { cobrancas: cheia }) : json(200, {})), HIGH);
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/mais de uma página/);
+  });
+
+  it("taxa enviada com 2 casas (0.1 + 0.2 vira 0.3) (N3)", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const a = emitir({ multa_percentual: 0.1 + 0.2 });
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: a })));
+    await harness.client.callTool({ name: EMITIR, arguments: { ...a, confirmation_token: token } });
+    expect((writes(harness)[0]?.body as { multa?: { taxa: number } }).multa?.taxa).toBe(0.3);
   });
 
   it("vencimento a mais de 1 ano: recusa", async () => {
