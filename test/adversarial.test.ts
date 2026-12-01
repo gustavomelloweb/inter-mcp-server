@@ -83,7 +83,7 @@ describe("matriz adversarial: respostas do Inter", () => {
     [429, /Limite de uso/],
     [503, /instabilidade/]
   ])("HTTP %i numa tool vira erro com orientação", async (status, message) => {
-    harness = await connect(() => json(status as number, { title: "x" }));
+    harness = await connect(() => json(status, { title: "x" }));
     const result = await harness.client.callTool({ name: "inter_resumir_cobrancas", arguments: VALID_ARGS.inter_resumir_cobrancas! });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(message);
