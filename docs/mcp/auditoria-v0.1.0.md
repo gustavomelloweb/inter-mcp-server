@@ -58,3 +58,23 @@ Novos achados:
 | N-04 | BAIXO (nit) | Telefone com opt-in aparecia no JSON, mas não no Markdown | **Corrigido** |
 
 ### Veredicto da rodada 2: APROVADO
+
+## Rodada 3 (reauditoria focada no diff 9949ddc..d60149c)
+Commit: d60149c · Impressão digital: `dda39afc2c2ab82d51bd82aefc635d23df2d16551439139fe6d28cc0adab1cbf` · Independência: **novo subagente**
+Evidência: `npm run check` 244/244, audit 0, mutate 73/73. Sonda própria com 9 payloads de Pix maliciosos (Markdown, RLO, crase, link depois de CRC válido, tipos errados, 800 caracteres, CRC errado): todos viraram `null`, sem vazar nada e sem derrubar a lista. O `.catch(null)` não se estendeu a outros campos (`txid` inválido continua recusado).
+
+| ID | Confirmada? |
+|---|---|
+| N-01 | Sim. O token T2 sobrevive a `invalidate(T1)`; `invalidate()` sem argumento e a pausa de 401 com token recém-emitido continuam funcionando |
+| N-02 | Sim |
+| N-03 | Sim (`idempotencyFor` sem corpo nem cabeçalho; sem efeito na v0.1) |
+| N-04 | Sim (telefone só com opt-in e com `markdownSafe`) |
+
+Novos achados: nenhum médio ou alto.
+- **Nit aceito:** uma crase isolada no telefone, e-mail ou endereço (texto livre do pagador) pode deixar um trecho de código mal fechado no Markdown. O efeito é só visual, sem link nem busca externa, e esses campos só saem com opt-in. Registrado para a v0.2: aceitar no telefone só dígitos, espaço, parênteses e hífen.
+
+### Veredicto da rodada 3: APROVADO
+
+## Chave 2: aprovada
+Impressão digital auditada: `dda39afc2c2ab82d51bd82aefc635d23df2d16551439139fe6d28cc0adab1cbf`. É a mesma da chave 1 (`docs/mcp/testes.md`) e a do pacote.
+Achados médios: os 3 foram corrigidos. Riscos aceitos: o nit acima e os riscos residuais do plano.
