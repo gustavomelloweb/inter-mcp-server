@@ -62,11 +62,33 @@ Corpo `application/json` ou `application/problem+json`, com `title`, `detail`, `
 - Cancelamento (v0.2): resposta 202 (assíncrono). Para saber se foi aplicado, consulte a cobrança e confira se `situacao` = `CANCELADO`.
 
 ## Lacunas e verificação no sandbox (Wave 0)
+Verificado em 2026-12-01 com a integração de sandbox "Perfex Velosite" (o Sandbox permite UMA integração ativa por conta; decisão do Gustavo: usar a existente). Resultados no fim desta seção.
+
 1. Campos de cada item de `transacoes[]` (extrato completo): a documentação não expande o exemplo. Verificar no sandbox e mapear só campos estáveis (data, tipo C/D, valor, título/descrição, tipo de transação).
 2. Período máximo da listagem de cobranças: não documentado. Limitar a 366 dias e verificar.
 3. Escopos realmente concedidos à integração de sandbox atual (criada em 30/11/2026, válida até 30/12/2026): verificar com um pedido de token só de leitura.
 4. Formato do `scope` devolvido no token (para a tool de diagnóstico).
 5. Se `x-conta-corrente` vazio é aceito em integração de conta única (esperado: omitir o cabeçalho).
+
+### Resultado da verificação (2026-12-01, sandbox)
+- **Ping**: `GET cobranca/v3/cobrancas/sumario` com HTTP 200 em cerca de 2,1 s. Certificado válido até 2026-12-30.
+- **Lacuna 1** (itens do extrato completo):
+  - campos: `idTransacao`, `dataInclusao` (data e hora), `dataTransacao` (AAAA-MM-DD), `tipoTransacao`, `tipoOperacao` (C/D), `valor` (**string**, ex.: "180.0"), `titulo`, `descricao`;
+  - `detalhes` é um objeto variável conforme o tipo (ex.: `dataVencimento`, `nossoNumero`, `codBarras`), por isso fica fora da saída.
+  - O extrato simples (`/banking/v2/extrato`) devolve tudo sem paginação (1.237 itens no sandbox). Confirma a escolha do extrato completo paginado.
+- **Valores numéricos**:
+  - chegam como **string** na listagem de cobranças (`valorNominal`, `valorTotalRecebido`) e no extrato;
+  - chegam como **number** no detalhe da cobrança (`valorNominal`), no saldo e no sumário.
+
+  Os schemas aceitam os dois formatos e convertem para número.
+- **Listagem de cobranças**: cada item vem aninhado como `{ cobranca: {...}, boleto: {...}, pix: {...} }`, igual ao detalhe. O pagador na listagem traz só `nome` e `cpfCnpj`.
+- **Saldo**: sem data, devolve `disponivel`, `bloqueadoCheque`, `bloqueadoJudicialmente`, `bloqueadoAdministrativo` e `limite`, sem `dataReferencia`. Com `dataSaldo`, devolve só `disponivel`.
+- **PDF**: `{ pdf: <base64> }`. O conteúdo decodificado começa com `%PDF-` (cerca de 69 KB).
+- **Webhook**: `{ webhookUrl, criacao, atualizacao }`. Os **callbacks** devolveram HTTP 500 ("Erro desconhecido") no sandbox. A tool trata o erro e informa; reavaliar em produção.
+- **Lacuna 3/4 (escopos)**: o token devolve **só os escopos pedidos** (`extrato.read boleto-cobranca.read`), não todos os da integração. Por isso o **controle C2 não consegue detectar** escopos a mais pela resposta do token. Mitigação: o diagnóstico informa essa limitação, e o README e o guia orientam a criar a integração de produção só com os escopos de leitura.
+- **Lacuna 5**: sem `x-conta-corrente`, a integração de conta única funciona (o cabeçalho é omitido).
+- **Lacuna 2** (período máximo da listagem): uma consulta de 2 meses funcionou. Mantido o limite de 366 dias.
+- **Fixtures**: o sandbox já tem 23 cobranças da homologação do Perfex (RECEBIDO, CANCELADO, A_RECEBER). O script de fixture com escopo de escrita **não é necessário**. Nenhum escopo de escrita é usado em nenhum ponto da v0.1.
 
 ## Constantes do servidor (src/constants.ts)
 - `API_BASE_URLS`: sandbox `https://cdpj-sandbox.partners.uatinter.co`, produção `https://cdpj.partners.bancointer.com.br`.

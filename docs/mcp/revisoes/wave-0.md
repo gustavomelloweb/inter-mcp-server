@@ -44,7 +44,14 @@ Data: 2026-12-01 · Revisor: @mcp-chief (com checagem de segurança dos itens to
 - **Registrada:** o cache de credenciais vale até o vencimento. Se o usuário trocar os arquivos por um certificado novo antes de vencer o antigo, precisa reiniciar o cliente. O README deve dizer isso.
 - **Registrada:** a `inter_verificar_configuracao` (Wave 1) mostra os escopos concedidos. A lacuna 4 do dossiê (o Inter devolve todos os escopos da integração ou só os pedidos?) é confirmada no ping.
 
-## Pendência para fechar a Wave 0
-- Ping no sandbox com a integração nova do MCP (opção b). Aguarda o Gustavo entrar no portal do Inter.
+## Conexão real no sandbox (2026-12-01)
+- O Sandbox do Inter permite UMA integração ativa por conta. O Gustavo decidiu usar a existente ("Perfex Velosite", válida até 30/12), em vez de cancelá-la.
+- `npm run ping`:
+  - "certificado: válido até 2026-12-30 (28 dias)";
+  - "ping OK: ambiente sandbox (https://cdpj-sandbox.partners.uatinter.co), 2142 ms";
+  - "escopos concedidos: extrato.read boleto-cobranca.read".
+- As credenciais ficaram num `.env` na área de trabalho temporária (permissão 600), fora do repositório e das pastas sincronizadas.
+- As lacunas do dossiê foram verificadas; resultados em `dossie-api.md`. A descoberta que muda a implementação é que valores chegam como string em parte dos endpoints.
+- O controle C2 é limitado: o token só devolve os escopos pedidos. Registrado em `ameacas.md`.
 
-## Veredicto: aprovada (código), condicionada ao ping no sandbox
+## Veredicto: aprovada

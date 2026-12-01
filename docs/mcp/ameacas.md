@@ -54,7 +54,7 @@ As 8 tools do catálogo são R0. Aceito.
 
 ## Controles específicos obrigatórios no plano
 - **C1 – Escopo mínimo por chamada.** Cada tool declara o escopo de que precisa. O token é pedido só com os escopos de leitura da v0.1 (`extrato.read boleto-cobranca.read`). Nunca pede `*.write` com WRITE_LEVEL=none.
-- **C2 – Alerta de escopo excessivo.** Se o `scope` devolvido pelo Inter tiver qualquer escopo de pagamento ou Pix (`pagamento-*`, `pix.write`, `pagamento-pix.*`, `cob.write` etc.), o diagnóstico avisa em destaque e recomenda criar uma integração só com os escopos necessários.
+- **C2 – Alerta de escopo excessivo.** Limitação verificada em 2026-12-01: o Inter devolve no token só os escopos pedidos. Por isso o alerta só dispara se o Inter um dia devolver escopos a mais. A proteção principal é o C1 (o token só pede leitura) mais a orientação no README e no guia para criar a integração de produção só com leitura. Texto original do controle: Se o `scope` devolvido pelo Inter tiver qualquer escopo de pagamento ou Pix (`pagamento-*`, `pix.write`, `pagamento-pix.*`, `cob.write` etc.), o diagnóstico avisa em destaque e recomenda criar uma integração só com os escopos necessários.
 - **C3 – Sem segredo na saída.** Client id, secret, token, conteúdo de certificado ou chave e caminhos completos nunca aparecem em saída, erro ou log. Teste dedicado procura esses valores em todas as saídas.
 - **C4 – Arquivos da credencial.**
   - Certificado e chave lidos uma vez na inicialização.
