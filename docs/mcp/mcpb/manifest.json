@@ -2,16 +2,22 @@
   "manifest_version": "0.3",
   "name": "inter-mcp-server",
   "display_name": "MCP Inter (Banco Inter PJ)",
-  "version": "0.1.0",
-  "description": "Consulta saldo, extrato e cobranças (boleto + Pix) da conta PJ do Banco Inter. Só leitura.",
-  "long_description": "Servidor MCP da Velosite para a API oficial do Banco Inter (mTLS + OAuth). Diagnóstico da configuração, saldo, extrato, listar/consultar/resumir cobranças, PDF do boleto e diagnóstico do webhook. A v0.1 não altera nada na conta. Crie uma integração no Internet Banking só com 'Consultar extrato e saldo' e 'Consultar cobranças'.",
-  "author": { "name": "Velosite", "email": "contato@velosite.com.br", "url": "https://velosite.com.br" },
+  "version": "0.2.0",
+  "description": "Consulta saldo, extrato e cobranças (boleto + Pix) da conta PJ do Banco Inter; cancela e dá baixa em boletos com confirmação humana.",
+  "long_description": "Servidor MCP da Velosite para a API oficial do Banco Inter (mTLS + OAuth). Diagnóstico da configuração, saldo, extrato, listar/consultar/resumir cobranças, PDF do boleto e diagnóstico do webhook. Com 'Nível de escrita' = high, cancela boletos e dá baixa em cobranças pagas por outro meio, sempre com confirmação humana. Por padrão, só leitura.",
+  "author": {
+    "name": "Velosite",
+    "email": "contato@velosite.com.br",
+    "url": "https://velosite.com.br"
+  },
   "server": {
     "type": "node",
     "entry_point": "server/dist/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/server/dist/index.js"],
+      "args": [
+        "${__dirname}/server/dist/index.js"
+      ],
       "env": {
         "INTER_CLIENT_ID": "${user_config.client_id}",
         "INTER_CLIENT_SECRET": "${user_config.client_secret}",
@@ -19,30 +25,116 @@
         "INTER_KEY_PATH": "${user_config.key_path}",
         "INTER_CONTA_CORRENTE": "${user_config.conta_corrente}",
         "INTER_PDF_DIR": "${user_config.pdf_dir}",
-        "MCP_ENV": "${user_config.mcp_env}"
+        "MCP_ENV": "${user_config.mcp_env}",
+        "WRITE_LEVEL": "${user_config.write_level}"
       }
     }
   },
   "tools": [
-    { "name": "inter_verificar_configuracao", "description": "Diagnóstico: ambiente, certificado, token e escopos" },
-    { "name": "inter_consultar_saldo", "description": "Saldo disponível, bloqueios e limite" },
-    { "name": "inter_consultar_extrato", "description": "Entradas e saídas de até 90 dias" },
-    { "name": "inter_listar_cobrancas", "description": "Lista cobranças por período e filtros" },
-    { "name": "inter_consultar_cobranca", "description": "Detalhe de uma cobrança" },
-    { "name": "inter_resumir_cobrancas", "description": "Totais por situação" },
-    { "name": "inter_salvar_pdf_cobranca", "description": "Salva o PDF do boleto" },
-    { "name": "inter_consultar_webhook", "description": "Webhook e avisos enviados pelo Inter" }
+    {
+      "name": "inter_verificar_configuracao",
+      "description": "Diagnóstico: ambiente, certificado, token e escopos"
+    },
+    {
+      "name": "inter_consultar_saldo",
+      "description": "Saldo disponível, bloqueios e limite"
+    },
+    {
+      "name": "inter_consultar_extrato",
+      "description": "Entradas e saídas de até 90 dias"
+    },
+    {
+      "name": "inter_listar_cobrancas",
+      "description": "Lista cobranças por período e filtros"
+    },
+    {
+      "name": "inter_consultar_cobranca",
+      "description": "Detalhe de uma cobrança"
+    },
+    {
+      "name": "inter_resumir_cobrancas",
+      "description": "Totais por situação"
+    },
+    {
+      "name": "inter_salvar_pdf_cobranca",
+      "description": "Salva o PDF do boleto"
+    },
+    {
+      "name": "inter_consultar_webhook",
+      "description": "Webhook e avisos enviados pelo Inter"
+    },
+    {
+      "name": "inter_cancelar_cobranca",
+      "description": "Cancela ou dá baixa num boleto (só com Nível de escrita = high, com confirmação)"
+    }
   ],
   "user_config": {
-    "client_id": { "type": "string", "title": "Client ID", "description": "Client ID da integração do Inter", "required": true },
-    "client_secret": { "type": "string", "title": "Client Secret", "description": "Client Secret da integração do Inter", "sensitive": true, "required": true },
-    "cert_path": { "type": "file", "title": "Certificado (.crt)", "description": "Arquivo .crt da integração (guarde fora de pastas sincronizadas)", "required": true },
-    "key_path": { "type": "file", "title": "Chave privada (.key)", "description": "Arquivo .key da integração (chmod 600, fora de pastas sincronizadas)", "required": true },
-    "mcp_env": { "type": "string", "title": "Ambiente", "description": "sandbox (testes) ou production", "default": "sandbox", "required": false },
-    "conta_corrente": { "type": "string", "title": "Conta corrente (opcional)", "description": "Só se a integração tiver mais de uma conta: números com dígito, sem zeros à esquerda", "default": "", "required": false },
-    "pdf_dir": { "type": "directory", "title": "Pasta dos PDFs", "description": "Onde salvar os boletos em PDF", "default": "${HOME}/Downloads/inter-boletos", "required": false }
+    "client_id": {
+      "type": "string",
+      "title": "Client ID",
+      "description": "Client ID da integração do Inter",
+      "required": true
+    },
+    "client_secret": {
+      "type": "string",
+      "title": "Client Secret",
+      "description": "Client Secret da integração do Inter",
+      "sensitive": true,
+      "required": true
+    },
+    "cert_path": {
+      "type": "file",
+      "title": "Certificado (.crt)",
+      "description": "Arquivo .crt da integração (guarde fora de pastas sincronizadas)",
+      "required": true
+    },
+    "key_path": {
+      "type": "file",
+      "title": "Chave privada (.key)",
+      "description": "Arquivo .key da integração (chmod 600, fora de pastas sincronizadas)",
+      "required": true
+    },
+    "mcp_env": {
+      "type": "string",
+      "title": "Ambiente",
+      "description": "sandbox (testes) ou production",
+      "default": "sandbox",
+      "required": false
+    },
+    "conta_corrente": {
+      "type": "string",
+      "title": "Conta corrente (opcional)",
+      "description": "Só se a integração tiver mais de uma conta: números com dígito, sem zeros à esquerda",
+      "default": "",
+      "required": false
+    },
+    "pdf_dir": {
+      "type": "directory",
+      "title": "Pasta dos PDFs",
+      "description": "Onde salvar os boletos em PDF",
+      "default": "${HOME}/Downloads/inter-boletos",
+      "required": false
+    },
+    "write_level": {
+      "type": "string",
+      "title": "Nível de escrita",
+      "description": "none = só leitura (padrão). high = libera cancelar/dar baixa em boletos, sempre com sua confirmação. Exige o escopo 'Emitir e cancelar cobranças' na integração.",
+      "default": "none",
+      "required": false
+    }
   },
   "tools_generated": false,
-  "privacy_policies": ["https://inter.co/en/privacy-policy/privacy"],
-  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=22.12.0" } }
+  "privacy_policies": [
+    "https://inter.co/en/privacy-policy/privacy"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=22.12.0"
+    }
+  }
 }

@@ -89,6 +89,13 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
       // Pré-checagem (C12): a cobrança existe e ainda pode ser cancelada.
       const atual = await consultar(codigo, ctx.mcpReq.signal);
       const c = atual.cobranca;
+      // A resposta precisa ser da cobrança pedida (B-3): senão a prévia mostraria dados de outra.
+      if (c.codigoSolicitacao.toLowerCase() !== codigo.toLowerCase()) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Nada foi feito: o Inter devolveu dados de outra cobrança. Consulte o código de novo antes de cancelar." }]
+        };
+      }
       if (!CANCELAVEIS.has(c.situacao)) {
         return {
           isError: true,
@@ -147,11 +154,13 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
               { reference: codigo }
             );
           }
-          logger.info("cancelamento solicitado ao Inter", { tool: TOOL_CANCELAR, env: config.mcpEnv });
+          logger.info("cancelamento solicitado ao Inter", { tool: TOOL_CANCELAR, env: config.mcpEnv, reference: codigo });
           // O Inter processa o cancelamento de forma assíncrona (202): mostra a situação agora.
           const depois = await consultar(codigo, ctx.mcpReq.signal).catch(() => undefined);
           const situacao = depois ? situacaoLabel(depois.cobranca.situacao) : "não consultada";
           const pronto = depois?.cobranca.situacao === "CANCELADO";
+          // Aceito mas ainda processando (B-4): a próxima prévia desta cobrança avisa que já há um pedido em andamento.
+          if (!pronto) confirmations.recordUncertain(TOOL_CANCELAR, codigo, "applied");
           return textResult(
             [
               `Cancelamento solicitado ao Inter (aceito). Motivo: "${motivo}".`,

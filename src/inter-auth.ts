@@ -299,7 +299,7 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
       throw block(
         new ApiError(
           response.status,
-          `O Inter recusou as credenciais (HTTP ${response.status}): confira Client ID, Client Secret, se certificado e chave são desta integração e se ela tem os escopos de leitura (extrato e cobranças). Depois de corrigir, aguarde 1 minuto ou reinicie o cliente.`,
+          `O Inter recusou as credenciais (HTTP ${response.status}): confira Client ID, Client Secret, se certificado e chave são desta integração e se ela tem os escopos pedidos (${deps.scopes.join(", ")}). Depois de corrigir, aguarde 1 minuto ou reinicie o cliente.`,
           false,
           "read"
         )
@@ -343,7 +343,7 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
       if (rejectedToken !== undefined && cached && cached.token !== rejectedToken) return;
       // Token emitido há menos de 1 minuto e já recusado: renovar de novo não resolve e gasta a cota.
       if (cached && now() - issuedAt < 60_000) {
-        blocked = { until: issuedAt + 60_000, error: new ApiError(401, "O Inter recusou um token recém-emitido: confira se a integração tem os escopos de leitura.", false, "read") };
+        blocked = { until: issuedAt + 60_000, error: new ApiError(401, `O Inter recusou um token recém-emitido: confira se a integração tem os escopos pedidos (${deps.scopes.join(", ")}).`, false, "read") };
       }
       cached = undefined;
     },

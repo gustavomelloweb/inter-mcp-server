@@ -1,6 +1,6 @@
 # MCP Inter (inter-mcp-server)
 
-Servidor MCP que conecta o Claude à conta PJ do **Banco Inter** pela API oficial (mTLS + OAuth). A versão 0.1 só consulta: saldo, extrato e cobranças (boleto com Pix), PDF do boleto e diagnóstico do webhook. É independente de qualquer sistema (Perfex, ERP, CRM) e reutilizável por qualquer empresa: cada uma instala o seu, com a própria integração do Inter.
+Servidor MCP que conecta o Claude à conta PJ do **Banco Inter** pela API oficial (mTLS + OAuth). Consulta saldo, extrato e cobranças (boleto com Pix), PDF do boleto e diagnóstico do webhook. A partir da v0.2, também cancela boletos e dá baixa em cobranças pagas por outro meio, sempre com confirmação humana e só se você ligar a escrita (`WRITE_LEVEL=high`). É independente de qualquer sistema (Perfex, ERP, CRM) e reutilizável por qualquer empresa: cada uma instala o seu, com a própria integração do Inter.
 
 Construído com o padrão Velosite (velosite-mcp-builder): só leitura por padrão, sandbox por padrão, testes sem rede, prova por mutação e auditoria de segurança independente.
 
@@ -16,10 +16,22 @@ Construído com o padrão Velosite (velosite-mcp-builder): só leitura por padr�
 | `inter_resumir_cobrancas` | R0 | Totais por situação (a receber, recebido, vencido, cancelado...) | sempre |
 | `inter_salvar_pdf_cobranca` | R0 | Salva o PDF do boleto numa pasta fixa (nunca sobrescreve) | sempre |
 | `inter_consultar_webhook` | R0 | Webhook cadastrado e avisos enviados pelo Inter (diagnóstico de baixa automática) | sempre |
+| `inter_cancelar_cobranca` | R3 | Cancela um boleto (cobrança cancelada no negócio, emitida por engano, substituída) ou **dá baixa** quando o cliente pagou por outro meio (dinheiro, Pix direto, transferência, cartão, cheque). Irreversível. | `WRITE_LEVEL=high` |
 
-Riscos: **R0** leitura, **R1** escrita reversível, **R2** financeira ou irreversível, **R3** destrutiva. A v0.1 não tem nenhuma tool de escrita, nem com `WRITE_LEVEL=high`.
+Riscos: **R0** leitura, **R1** escrita reversível, **R2** financeira ou irreversível, **R3** destrutiva.
 
-Próximas versões (planejadas): **v0.2** cancelar e dar baixa em boleto (R3, com confirmação humana); **v0.3** emitir e editar cobrança (R2). Pagamentos, Pix enviado e TED não fazem parte do escopo deste MCP.
+### Dar baixa e cancelar (v0.2)
+
+A API do Inter não tem "marcar como recebido": dar baixa num boleto pago por outro meio é **cancelar** o boleto informando o motivo. O MCP monta o motivo só a partir de opções fixas (ex.: `Pago por outro meio: dinheiro`), nunca de texto livre.
+
+- Desligado por padrão. Para ligar: `WRITE_LEVEL=high` (no Claude Desktop, campo **Nível de escrita** = `high`) e, na integração do Inter, marcar também **Emitir e cancelar cobranças** (escopo `boleto-cobranca.write`). O MCP usa um token de escrita separado, só no momento do cancelamento.
+- Só cobranças **a receber** ou **vencidas** podem ser canceladas; qualquer outra situação é recusada sem chamar o Inter.
+- **Confirmação humana sempre**: o Claude pergunta direto a você (elicitation) mostrando seu número, pagador (CPF mascarado), valor, vencimento, situação e motivo. Se o cliente não suportar essa pergunta, no sandbox o MCP mostra uma prévia e exige um código de uso único; em **produção a operação fica bloqueada**. O pacote .mcpb não oferece outro modo; só uma instalação manual (Claude Code) pode definir `CONFIRMATION_MODE=token` em produção, assumindo o risco.
+- **Nunca marque "permitir sempre"** para `inter_cancelar_cobranca` no Claude: a pergunta de confirmação a cada uso é a proteção principal.
+- O cancelamento é assíncrono no Inter (resposta 202). Em falha de rede ou erro 5xx, o MCP **não repete**: consulta a cobrança e diz se ela foi ou não cancelada.
+- Se a cobrança veio de outro sistema (Perfex, ERP, CRM), atualize-o também: o MCP não mexe em outros sistemas.
+
+Próxima versão (planejada): **v0.3** emitir e editar cobrança (R2). Pagamentos, Pix enviado e TED não fazem parte do escopo deste MCP.
 
 ## 1. Criar a integração no Inter (uma vez por empresa)
 
@@ -77,13 +89,15 @@ Atenção: nesse modo o client secret fica em texto no arquivo de configuração
 | `INTER_CONTA_CORRENTE` | vazio | Conta corrente, só para integração com várias contas |
 | `INTER_PDF_DIR` | `~/Downloads/inter-boletos` | Pasta dos PDFs de boletos |
 | `MCP_ENV` | `sandbox` | `sandbox` ou `production` (produção só de forma explícita) |
-| `WRITE_LEVEL` | `none` | Sem efeito na v0.1 (não há tools de escrita) |
+| `WRITE_LEVEL` | `none` | `high` liga `inter_cancelar_cobranca`; `none`/`standard` deixam o MCP só de leitura |
+| `CONFIRMATION_MODE` | `auto` (sandbox) / `elicitation` (produção) | Como a confirmação humana é pedida; `token` em produção só assumindo o risco |
 | `REQUEST_TIMEOUT_MS` | `30000` | Timeout de cada chamada |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (logs em stderr) |
 
 ## Segurança
 
-- **Só leitura**: o token é pedido ao Inter só com `extrato.read` e `boleto-cobranca.read`.
+- **Só leitura por padrão**: o token de leitura é pedido só com `extrato.read` e `boleto-cobranca.read`. O de escrita (`boleto-cobranca.write`) só existe com `WRITE_LEVEL=high` e só é usado no POST de cancelamento; leitura e escrita dividem a cota de tokens do Inter.
+- **Cancelamento**: confirmação humana obrigatória, código de uso único atrelado aos argumentos, nunca repetido automaticamente, motivo só de opções fixas.
 - **Sem segredos na saída**: client secret, client id, token, conteúdo e caminho dos arquivos de credencial nunca aparecem em respostas, erros ou logs.
 - **Credenciais validadas**: certificado e chave precisam formar par e estar no prazo; há aviso para chave com permissão aberta, pasta sincronizada e vencimento próximo.
 - **Cota do Inter respeitada**: token reaproveitado (o Inter permite 5 pedidos de token por minuto para a integração inteira) e consultas com no máximo 2 tentativas, sem varrer páginas sozinho. Uso intenso pode afetar outros sistemas que usam a mesma conta no mesmo minuto.

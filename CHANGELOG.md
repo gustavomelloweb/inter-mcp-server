@@ -2,6 +2,20 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versionamento: [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] - 2026-12-01
+
+### Added
+- `inter_cancelar_cobranca` (R3, só com `WRITE_LEVEL=high`): cancela boleto ou dá baixa em cobrança paga por outro meio. Motivo de opções fixas (até 50 caracteres), pré-checagem da situação (só a receber ou vencida), confirmação humana por elicitation ou prévia + código de uso único, verificação do estado depois do 202 e em resultado incerto.
+- Token de escrita separado (`boleto-cobranca.write`), usado só no POST de cancelamento.
+- `scripts/sandbox-fixture-boleto.mjs` (só sandbox) para criar um boleto de teste.
+
+### Fixed
+- Cabeçalho `Accept` passa a incluir `application/problem+json`: o Inter respondia 406 e escondia o erro real em algumas operações.
+
+### Security
+- Cota de pedidos de token compartilhada entre leitura e escrita (no máximo 4 por minuto somados).
+- 83 mutações das proteções detectadas pelos testes; teste real no sandbox; auditoria de segurança independente do delta.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

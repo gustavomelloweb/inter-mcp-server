@@ -393,6 +393,12 @@ describe("createInterAuth (controles C14, C15)", () => {
     expect((calls[0]?.body as { scope?: string } | undefined)?.scope).toBe("boleto-cobranca.write");
   });
 
+  it("credencial recusada no token de escrita cita o escopo de escrita (B-2)", async () => {
+    const { fetch } = fakeFetch(() => json(403, {}));
+    const { writeAuth } = createInterAuth({ config: { ...config, writeLevel: "high" }, fetch, logger: silentLogger() });
+    await expect(writeAuth?.getToken()).rejects.toThrow(/boleto-cobranca\.write/);
+  });
+
   it("leitura e escrita dividem a cota: somados, no máximo 4 pedidos por minuto", async () => {
     const { fetch, calls } = fakeFetch(() => json(500, {}));
     const { auth, writeAuth } = createInterAuth({ config: { ...config, writeLevel: "high" }, fetch, logger: silentLogger() });
