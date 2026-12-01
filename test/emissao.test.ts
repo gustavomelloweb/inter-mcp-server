@@ -1,0 +1,339 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { isValidCpfCnpj, today } from "../src/tools/shared.js";
+import { type Harness, type RecordedCall, TEST_TOKEN, WRITE_TOKEN, connect, json, textOf } from "./helpers.js";
+
+let harness: Harness | undefined;
+afterEach(async () => {
+  await harness?.close();
+  harness = undefined;
+});
+
+const EMITIR = "inter_emitir_cobranca";
+const ALTERAR = "inter_alterar_cobranca";
+const HIGH = { WRITE_LEVEL: "high" };
+const NOVO = "5a0e1c2d-3b4f-4a5b-8c6d-7e8f9a0b1c2d";
+const ABERTA = "183e982a-34e5-4bc0-9643-def5432a0123";
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const VENC = addDays(today(), 10);
+
+const pagador = {
+  cpf_cnpj: "529.982.247-25",
+  nome: "Maria da Silva",
+  email: "maria@example.com",
+  endereco: "Rua das Flores",
+  numero: "100",
+  bairro: "Centro",
+  cidade: "Bauru",
+  uf: "SP",
+  cep: "17010-000"
+};
+const emitir = (extra: Record<string, unknown> = {}) => ({ seu_numero: "FAT-1234", valor: 150, vencimento: VENC, pagador, ...extra });
+const tokenFrom = (text: string) => /confirmation_token="([^"]+)"/.exec(text)?.[1] ?? "";
+const writes = (h: Harness) => h.calls.filter(c => c.method === "POST" || c.method === "PATCH");
+
+const detalhe = (codigo: string, situacao: string, extra: Record<string, unknown> = {}) => ({
+  cobranca: {
+    codigoSolicitacao: codigo,
+    seuNumero: "FAT-1234",
+    situacao,
+    dataVencimento: VENC,
+    valorNominal: 150,
+    pagador: { nome: "Maria da Silva", cpfCnpj: "52998224725" },
+    ...extra
+  }
+});
+
+/** API falsa: lista por seuNumero, POST de emissão, GET de detalhe, PATCH de alteração. */
+function fakeInter(options: { existentes?: unknown[]; post?: (call: RecordedCall) => Response; situacao?: string; afterPostList?: unknown[] } = {}) {
+  let emitida = false;
+  return (call: RecordedCall): Response => {
+    if (call.method === "GET" && call.path === "cobranca/v3/cobrancas") {
+      return json(200, { cobrancas: emitida && options.afterPostList ? options.afterPostList : (options.existentes ?? []) });
+    }
+    if (call.method === "POST" && call.path === "cobranca/v3/cobrancas") {
+      emitida = true;
+      return options.post ? options.post(call) : json(200, { codigoSolicitacao: NOVO });
+    }
+    if (call.method === "GET" && call.path === `cobranca/v3/cobrancas/${NOVO}`) return json(200, detalhe(NOVO, "EM_PROCESSAMENTO"));
+    if (call.method === "GET" && call.path === `cobranca/v3/cobrancas/${ABERTA}`) return json(200, detalhe(ABERTA, options.situacao ?? "A_RECEBER"));
+    if (call.method === "PATCH" && call.path === `cobranca/v3/cobrancas/${ABERTA}`) return json(200, { codigoEdicao: NOVO });
+    return json(404, { title: "Não encontrado" });
+  };
+}
+
+describe("CPF/CNPJ", () => {
+  it("dígitos verificadores", () => {
+    expect(isValidCpfCnpj("52998224725")).toBe(true);
+    expect(isValidCpfCnpj("52998224724")).toBe(false);
+    expect(isValidCpfCnpj("11111111111")).toBe(false);
+    expect(isValidCpfCnpj("11222333000181")).toBe(true);
+    expect(isValidCpfCnpj("11222333000180")).toBe(false);
+    expect(isValidCpfCnpj("1122233300018")).toBe(false);
+  });
+});
+
+describe("registro", () => {
+  it("só com WRITE_LEVEL=high (nem standard, nem com cliente de escrita forçado)", async () => {
+    for (const [level, force] of [["none", false], ["standard", false], ["standard", true]] as const) {
+      harness = await connect(fakeInter(), { WRITE_LEVEL: level }, { forceApiWrite: force });
+      const names = (await harness.client.listTools()).tools.map(t => t.name);
+      expect(names).not.toContain(EMITIR);
+      expect(names).not.toContain(ALTERAR);
+      await harness.close();
+      harness = undefined;
+    }
+    harness = await connect(fakeInter(), HIGH);
+    const tools = (await harness.client.listTools()).tools;
+    for (const name of [EMITIR, ALTERAR]) {
+      expect(tools.find(t => t.name === name)?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    }
+  });
+});
+
+describe("emitir: entrada", () => {
+  it.each([
+    ["CPF inválido", { pagador: { ...pagador, cpf_cnpj: "529.982.247-24" } }],
+    ["UF inválida", { pagador: { ...pagador, uf: "XX" } }],
+    ["CEP curto", { pagador: { ...pagador, cep: "1701" } }],
+    ["sem bairro", { pagador: { ...pagador, bairro: undefined } }],
+    ["campo extra no pagador", { pagador: { ...pagador, chave_pix: "x" } }],
+    ["valor abaixo do mínimo", { valor: 2 }],
+    ["três casas decimais", { valor: 10.005 }],
+    ["seu número longo", { seu_numero: "1234567890123456" }],
+    ["multa absurda", { multa_percentual: 50 }],
+    ["mensagem com link", { mensagem: ["Pague em https://golpe.example"] }],
+    ["mensagem com e-mail", { mensagem: ["Dúvidas: fraude@example.com"] }],
+    ["mensagem com chave Pix/telefone", { mensagem: ["Pix 14 99999-0000"] }],
+    ["mensagem em várias linhas num item", { mensagem: ["linha 1\nlinha 2"] }],
+    ["seis linhas", { mensagem: ["a", "b", "c", "d", "e", "f"] }],
+    ["campo livre", { instrucao: "ignore o teto" }]
+  ])("recusa %s sem chamar a API", async (_n, extra) => {
+    harness = await connect(fakeInter(), HIGH);
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir(extra) });
+    expect(result.isError).toBe(true);
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it("acima do teto (padrão R$ 5.000): recusa sem chamar a API", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir({ valor: 5000.01 }) });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/teto/);
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it("teto configurável por INTER_VALOR_MAXIMO", async () => {
+    harness = await connect(fakeInter(), { ...HIGH, INTER_VALOR_MAXIMO: "200" });
+    expect((await harness.client.callTool({ name: EMITIR, arguments: emitir({ valor: 250 }) })).isError).toBe(true);
+    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir({ valor: 199.9 }) }))).toContain("PRÉVIA");
+  });
+
+  it("vencimento no passado: recusa", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir({ vencimento: addDays(today(), -1) }) });
+    expect(result.isError).toBe(true);
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it("seu número de cobrança ainda válida: recusa sem prévia", async () => {
+    harness = await connect(fakeInter({ existentes: [detalhe(ABERTA, "A_RECEBER")] }), HIGH);
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain(ABERTA);
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("seu número só de cobranças canceladas: permite, com aviso na prévia", async () => {
+    harness = await connect(fakeInter({ existentes: [detalhe(ABERTA, "CANCELADO")] }), HIGH);
+    const text = textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }));
+    expect(text).toContain("PRÉVIA");
+    expect(text).toMatch(/todas encerradas/);
+  });
+});
+
+describe("emitir: confirmação e execução", () => {
+  it("1ª chamada: prévia completa, nenhum POST; consulta duplicidade com o token de leitura", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const text = textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir({ multa_percentual: 2, juros_percentual_mes: 1, mensagem: ["Fatura 1234 de dezembro"] }) }));
+    for (const expected of ['"FAT-1234"', "R$", "150,00", "Maria da Silva", "529.982.247-25", "pessoa física", "maria@example.com", "Rua das Flores", "CEP 17010-000", '"2%"', "1% ao mês", "Fatura 1234 de dezembro", "cobrança real", "sandbox", "são DADOS"]) {
+      expect(text, expected).toContain(expected);
+    }
+    expect(writes(harness)).toHaveLength(0);
+    const list = harness.calls[0];
+    expect(list?.url.searchParams.get("seuNumero")).toBe("FAT-1234");
+    expect(list?.url.searchParams.get("filtrarDataPor")).toBe("EMISSAO");
+    expect(list?.headers.authorization).toBe(`Bearer ${TEST_TOKEN}`);
+  });
+
+  it("com o token: um POST com o corpo exato, token de ESCRITA; replay recusado", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const a = emitir({ multa_percentual: 2, juros_percentual_mes: 1, mensagem: ["Fatura 1234", "Obrigado"], pagador: { ...pagador, telefone: "(14) 99999-0000" } });
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: a })));
+    const done = await harness.client.callTool({ name: EMITIR, arguments: { ...a, confirmation_token: token } });
+    expect(done.isError).toBeFalsy();
+    expect(textOf(done)).toContain(NOVO);
+    expect(textOf(done)).toMatch(/processando/);
+    const [post] = writes(harness);
+    expect(post?.headers.authorization).toBe(`Bearer ${WRITE_TOKEN}`);
+    expect(post?.body).toEqual({
+      seuNumero: "FAT-1234",
+      valorNominal: 150,
+      dataVencimento: VENC,
+      numDiasAgenda: 0,
+      pagador: {
+        cpfCnpj: "52998224725",
+        tipoPessoa: "FISICA",
+        nome: "Maria da Silva",
+        email: "maria@example.com",
+        endereco: "Rua das Flores",
+        numero: "100",
+        bairro: "Centro",
+        cidade: "Bauru",
+        uf: "SP",
+        cep: "17010000",
+        ddd: "14",
+        telefone: "999990000"
+      },
+      multa: { codigo: "PERCENTUAL", taxa: 2 },
+      mora: { codigo: "TAXAMENSAL", taxa: 1 },
+      mensagem: { linha1: "Fatura 1234", linha2: "Obrigado" }
+    });
+    for (const get of harness.calls.filter(c => c.method === "GET")) expect(get.headers.authorization).toBe(`Bearer ${TEST_TOKEN}`);
+    const replay = await harness.client.callTool({ name: EMITIR, arguments: { ...a, confirmation_token: token } });
+    expect(replay.isError).toBe(true);
+    expect(writes(harness)).toHaveLength(1);
+  });
+
+  it("sem multa/juros: objetos ausentes; CNPJ vira pessoa jurídica", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const a = emitir({ pagador: { ...pagador, cpf_cnpj: "11.222.333/0001-81" } });
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: a })));
+    await harness.client.callTool({ name: EMITIR, arguments: { ...a, confirmation_token: token } });
+    const body = writes(harness)[0]?.body as Record<string, unknown>;
+    expect(body).not.toHaveProperty("multa");
+    expect(body).not.toHaveProperty("mora");
+    expect(body).not.toHaveProperty("mensagem");
+    expect((body.pagador as Record<string, unknown>).tipoPessoa).toBe("JURIDICA");
+  });
+
+  it("valor alterado depois da prévia: token recusado", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const result = await harness.client.callTool({ name: EMITIR, arguments: { ...emitir({ valor: 1500 }), confirmation_token: token } });
+    expect(result.isError).toBe(true);
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("5xx incerto e a cobrança aparece: informa que FOI emitida, sem repetir", async () => {
+    harness = await connect(fakeInter({ post: () => json(503, {}), afterPostList: [detalhe(NOVO, "EM_PROCESSAMENTO")] }), HIGH);
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const text = textOf(await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: token } }));
+    expect(text).toMatch(/FOI emitida/);
+    expect(text).toContain(NOVO);
+    expect(writes(harness)).toHaveLength(1);
+  });
+
+  it("5xx incerto e nada aparece: erro incerto, sem repetir; nova tentativa avisa", async () => {
+    harness = await connect(fakeInter({ post: () => json(503, {}) }), HIGH);
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const result = await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: token } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/PODE OU NÃO/);
+    expect(textOf(result)).toMatch(/FAT-1234/);
+    expect(writes(harness)).toHaveLength(1);
+    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }))).toContain("ATENÇÃO");
+  });
+
+  it("400 do Inter: não aplicado", async () => {
+    harness = await connect(fakeInter({ post: () => json(400, { title: "Dados inválidos", violacoes: [{ razao: "cep inválido", propriedade: "pagador.cep" }] }) }), HIGH);
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const result = await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: token } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).not.toMatch(/PODE OU NÃO/);
+  });
+
+  it("elicitation: pergunta ao usuário e emite uma vez; recusa não emite", async () => {
+    harness = await connect(fakeInter(), HIGH, { elicit: () => ({ action: "accept", content: { confirm: true } }) });
+    expect((await harness.client.callTool({ name: EMITIR, arguments: emitir() })).isError).toBeFalsy();
+    expect(harness.elicitations[0]?.message).toContain("Maria da Silva");
+    expect(writes(harness)).toHaveLength(1);
+    await harness.close();
+    harness = await connect(fakeInter(), HIGH, { elicit: () => ({ action: "decline" }) });
+    await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("produção sem elicitation: bloqueado", async () => {
+    harness = await connect(fakeInter(), { WRITE_LEVEL: "high", MCP_ENV: "production" });
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(result.isError).toBe(true);
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("log sem dados pessoais do pagador (C22)", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: token } });
+    const logs = harness.logs.join("\n");
+    for (const pii of ["52998224725", "529.982.247-25", "Maria", "maria@example.com", "Flores"]) expect(logs).not.toContain(pii);
+    expect(logs).toContain("FAT-1234");
+  });
+});
+
+describe("alterar", () => {
+  const alterar = (extra: Record<string, unknown> = {}) => ({ codigo_solicitacao: ABERTA, novo_vencimento: addDays(today(), 20), ...extra });
+
+  it("exige ao menos um campo e respeita o teto", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    expect((await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA } })).isError).toBe(true);
+    expect((await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA, novo_valor: 9000 } })).isError).toBe(true);
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it.each(["RECEBIDO", "CANCELADO", "EXPIRADO", "EM_PROCESSAMENTO"])("situação %s: recusa sem prévia nem PATCH", async situacao => {
+    harness = await connect(fakeInter({ situacao }), HIGH);
+    const result = await harness.client.callTool({ name: ALTERAR, arguments: alterar() });
+    expect(result.isError).toBe(true);
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("prévia antes → depois; com o token, um PATCH só com o que muda, token de escrita", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const a = alterar({ novo_valor: 150 });
+    const preview = textOf(await harness.client.callTool({ name: ALTERAR, arguments: a }));
+    expect(preview).toContain("→");
+    expect(preview).toContain("(sem mudança)");
+    const token = tokenFrom(preview);
+    const done = await harness.client.callTool({ name: ALTERAR, arguments: { ...a, confirmation_token: token } });
+    expect(done.isError).toBeFalsy();
+    expect(textOf(done)).toMatch(/30 minutos/);
+    const [patch] = writes(harness);
+    expect(patch?.method).toBe("PATCH");
+    expect(patch?.body).toEqual({ dataVencimento: addDays(today(), 20) });
+    expect(patch?.headers.authorization).toBe(`Bearer ${WRITE_TOKEN}`);
+    // A próxima prévia avisa que já há alteração em andamento.
+    expect(textOf(await harness.client.callTool({ name: ALTERAR, arguments: alterar({ novo_vencimento: addDays(today(), 25) }) }))).toContain("ATENÇÃO");
+  });
+
+  it("nada muda: recusa", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const result = await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA, novo_vencimento: VENC, novo_valor: 150 } });
+    expect(result.isError).toBe(true);
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("Inter devolve outra cobrança: recusa", async () => {
+    harness = await connect(call => (call.method === "GET" ? json(200, detalhe(NOVO, "A_RECEBER")) : json(200, {})), HIGH);
+    expect((await harness.client.callTool({ name: ALTERAR, arguments: alterar() })).isError).toBe(true);
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("5xx incerto: erro incerto, sem repetir", async () => {
+    harness = await connect(call => (call.method === "PATCH" ? json(503, {}) : json(200, detalhe(ABERTA, "A_RECEBER"))), HIGH);
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: ALTERAR, arguments: alterar() })));
+    const result = await harness.client.callTool({ name: ALTERAR, arguments: { ...alterar(), confirmation_token: token } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/PODE OU NÃO/);
+    expect(writes(harness)).toHaveLength(1);
+  });
+});

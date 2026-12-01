@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "inter-mcp-server",
   "display_name": "MCP Inter (Banco Inter PJ)",
-  "version": "0.2.0",
-  "description": "Consulta saldo, extrato e cobranças (boleto + Pix) da conta PJ do Banco Inter; cancela e dá baixa em boletos com confirmação humana.",
-  "long_description": "Servidor MCP da Velosite para a API oficial do Banco Inter (mTLS + OAuth). Diagnóstico da configuração, saldo, extrato, listar/consultar/resumir cobranças, PDF do boleto e diagnóstico do webhook. Com 'Nível de escrita' = high, cancela boletos e dá baixa em cobranças pagas por outro meio, sempre com confirmação humana. Por padrão, só leitura.",
+  "version": "0.3.0",
+  "description": "Consulta saldo, extrato e cobranças (boleto + Pix) da conta PJ do Banco Inter; emite, altera, cancela e dá baixa com confirmação humana.",
+  "long_description": "Servidor MCP da Velosite para a API oficial do Banco Inter (mTLS + OAuth). Diagnóstico da configuração, saldo, extrato, listar/consultar/resumir cobranças, PDF do boleto e diagnóstico do webhook. Com 'Nível de escrita' = high, emite cobranças (até o teto de valor), altera vencimento/valor, cancela boletos e dá baixa em cobranças pagas por outro meio, sempre com confirmação humana. Por padrão, só leitura.",
   "author": {
     "name": "Velosite",
     "email": "contato@velosite.com.br",
@@ -26,7 +26,8 @@
         "INTER_CONTA_CORRENTE": "${user_config.conta_corrente}",
         "INTER_PDF_DIR": "${user_config.pdf_dir}",
         "MCP_ENV": "${user_config.mcp_env}",
-        "WRITE_LEVEL": "${user_config.write_level}"
+        "WRITE_LEVEL": "${user_config.write_level}",
+        "INTER_VALOR_MAXIMO": "${user_config.valor_maximo}"
       }
     }
   },
@@ -62,6 +63,14 @@
     {
       "name": "inter_consultar_webhook",
       "description": "Webhook e avisos enviados pelo Inter"
+    },
+    {
+      "name": "inter_emitir_cobranca",
+      "description": "Emite uma cobrança (boleto + Pix) (só com Nível de escrita = high, com confirmação)"
+    },
+    {
+      "name": "inter_alterar_cobranca",
+      "description": "Altera vencimento ou valor (só com Nível de escrita = high, com confirmação)"
     },
     {
       "name": "inter_cancelar_cobranca",
@@ -118,8 +127,16 @@
     "write_level": {
       "type": "string",
       "title": "Nível de escrita",
-      "description": "none = só leitura (padrão). high = libera cancelar/dar baixa em boletos, sempre com sua confirmação. Exige o escopo 'Emitir e cancelar cobranças' na integração.",
+      "description": "none = só leitura (padrão). high = libera emitir, alterar, cancelar e dar baixa em boletos, sempre com sua confirmação. Exige o escopo 'Emitir e cancelar cobranças' na integração.",
       "default": "none",
+      "required": false
+    },
+    "valor_maximo": {
+      "type": "number",
+      "title": "Teto por cobrança (R$)",
+      "description": "Valor máximo de uma cobrança emitida ou alterada pelo MCP",
+      "default": 5000,
+      "min": 2.5,
       "required": false
     }
   },

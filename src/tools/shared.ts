@@ -126,3 +126,22 @@ export function isValidBrCode(payload: string): boolean {
   if (!match) return false;
   return crc16(payload.slice(0, -4)) === (match[1] ?? "").toUpperCase();
 }
+
+/** Dígitos verificadores de CPF (11) ou CNPJ (14 dígitos numéricos). Recusa sequências repetidas. */
+export function isValidCpfCnpj(doc: string): boolean {
+  if (!/^(\d{11}|\d{14})$/.test(doc) || /^(\d)\1+$/.test(doc)) return false;
+  const digits = [...doc].map(Number);
+  const check = (len: number, weights: number[]): number => {
+    const sum = weights.reduce((acc, w, i) => acc + (digits[i] ?? 0) * w, 0);
+    const rest = sum % 11;
+    return len === 11 ? (rest < 2 ? 0 : 11 - rest) : rest < 2 ? 0 : 11 - rest;
+  };
+  if (doc.length === 11) {
+    const d1 = check(11, [10, 9, 8, 7, 6, 5, 4, 3, 2]);
+    const d2 = check(11, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+    return d1 === digits[9] && d2 === digits[10];
+  }
+  const d1 = check(14, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const d2 = check(14, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return d1 === digits[12] && d2 === digits[13];
+}

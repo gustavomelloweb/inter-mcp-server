@@ -1,7 +1,7 @@
 /**
  * v0.2.0 — cancelar boleto e "dar baixa" (R3, destrutiva). Registrada só com WRITE_LEVEL=high.
  * Controles: C11 confirmação humana (confirmOrPreview), C12 pré-checagem + prévia completa,
- * C13 motivo montado de enums (sem texto livre), C14 token de escrita separado, C16 aviso de sistema de origem.
+ * C13 motivo = código oficial do Inter montado de enums (sem texto livre), C14 token de escrita separado, C16 aviso de sistema de origem.
  * A API do Inter não tem "marcar como recebido": dar baixa = cancelar com o motivo de pagamento por outro meio.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -34,10 +34,22 @@ const FORMAS = {
 /** Situações em que o boleto ainda pode ser pago (e portanto cancelado). */
 const CANCELAVEIS = new Set(["A_RECEBER", "ATRASADO"]);
 
-/** Monta o motivo enviado ao Inter (até 50 caracteres) só a partir de valores fixos (controle C13). */
-export function motivoCancelamento(motivo: keyof typeof MOTIVOS, forma?: keyof typeof FORMAS): string {
-  const text = motivo === "pago_por_outro_meio" && forma ? `${MOTIVOS[motivo]}: ${FORMAS[forma]}` : MOTIVOS[motivo];
-  return text.slice(0, 50);
+/** Código oficial do motivo no Inter (o mesmo que o módulo Perfex usa em produção). */
+const CODIGOS_INTER = {
+  pago_por_outro_meio: "PAGODIRETOAOCLIENTE",
+  cancelada_pela_empresa: "APEDIDODOCLIENTE",
+  emitida_por_engano: "ACERTOS",
+  substituida_por_outra: "SUBSTITUICAO"
+} as const;
+
+/** Motivo enviado ao Inter: só o código oficial, a partir de valores fixos (controle C13). */
+export function motivoCancelamento(motivo: keyof typeof MOTIVOS): string {
+  return CODIGOS_INTER[motivo];
+}
+
+/** Descrição legível do motivo, só para o usuário (não vai ao Inter). */
+export function motivoLegivel(motivo: keyof typeof MOTIVOS, forma?: keyof typeof FORMAS): string {
+  return motivo === "pago_por_outro_meio" && forma ? `${MOTIVOS[motivo]}: ${FORMAS[forma]}` : MOTIVOS[motivo];
 }
 
 export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): void {
@@ -84,7 +96,8 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
     },
     async (args, ctx) => {
       const codigo = args.codigo_solicitacao;
-      const motivo = motivoCancelamento(args.motivo, args.forma_pagamento);
+      const motivo = motivoCancelamento(args.motivo);
+      const legivel = motivoLegivel(args.motivo, args.forma_pagamento);
 
       // Pré-checagem (C12): a cobrança existe e ainda pode ser cancelada.
       const atual = await consultar(codigo, ctx.mcpReq.signal);
@@ -125,7 +138,8 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
             ["Valor", formatMoney(c.valorNominal)],
             ["Vencimento", br(c.dataVencimento)],
             ["Situação atual", situacaoLabel(c.situacao)],
-            ["Motivo enviado ao Inter", motivo],
+            ["Motivo", legivel],
+            ["Código do motivo enviado ao Inter", motivo],
             ["Efeito", "irreversível: o boleto e o Pix deixam de poder ser pagos; se outro sistema emitiu, atualize-o também"]
           ]
         },
@@ -144,7 +158,7 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
             const depois = await consultar(codigo, ctx.mcpReq.signal).catch(() => undefined);
             if (depois?.cobranca.situacao === "CANCELADO") {
               logger.info("cancelamento confirmado após resultado incerto", { tool: TOOL_CANCELAR });
-              return textResult(`A cobrança FOI cancelada (verificado no Inter depois de uma resposta incerta). Não repita. Motivo: "${motivo}".`);
+              return textResult(`A cobrança FOI cancelada (verificado no Inter depois de uma resposta incerta). Não repita. Motivo: "${legivel}".`);
             }
             throw new ApiError(
               error.status,
@@ -163,7 +177,7 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
           if (!pronto) confirmations.recordUncertain(TOOL_CANCELAR, codigo, "applied");
           return textResult(
             [
-              `Cancelamento solicitado ao Inter (aceito). Motivo: "${motivo}".`,
+              `Cancelamento solicitado ao Inter (aceito). Motivo: "${legivel}" (${motivo}).`,
               `Situação agora: ${situacao}.`,
               pronto ? "" : "O Inter processa o cancelamento em seguida; confira em alguns minutos com inter_consultar_cobranca. Não repita o pedido.",
               "Se esta cobrança veio de outro sistema (ERP/CRM), atualize-o também."

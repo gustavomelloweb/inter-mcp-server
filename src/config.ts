@@ -43,6 +43,11 @@ const ConfigSchema = z.object({
   ),
   /** Pasta onde os PDFs de boletos são salvos (controle C6). */
   pdfDir: z.preprocess(blankToUndefined, localPath.optional()),
+  /** Teto (R$) por cobrança emitida ou alterada pelo MCP (controle C17). */
+  valorMaximo: z.preprocess(
+    blankToUndefined,
+    z.coerce.number({ error: "use um valor em reais, ex.: 5000" }).min(2.5, { error: "mínimo R$ 2,50" }).max(10_000_000).default(5000)
+  ),
   apiKey: z.preprocess(
     blankToUndefined,
     z.string({ error: "é obrigatória" }).min(8, { error: "parece curta demais para uma chave válida" })
@@ -83,6 +88,7 @@ const ENV_NAMES: Record<keyof ParsedConfig, string> = {
   keyPath: INTER_ENV.keyPath,
   contaCorrente: INTER_ENV.contaCorrente,
   pdfDir: INTER_ENV.pdfDir,
+  valorMaximo: INTER_ENV.valorMaximo,
   mcpEnv: "MCP_ENV",
   writeLevel: "WRITE_LEVEL",
   confirmationMode: "CONFIRMATION_MODE",

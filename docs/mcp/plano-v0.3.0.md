@@ -1,4 +1,4 @@
-# Plano v0.3.0 — emitir e alterar cobrança (aguardando confirmação)
+# Plano v0.3.0 — emitir e alterar cobrança (confirmado em 01/12/2026: teto R$ 5.000, teste real autorizado)
 
 ## Tools novas (só com WRITE_LEVEL=high, mesmo token de escrita da v0.2)
 1. `inter_emitir_cobranca` (R2): uma cobrança por chamada (boleto + Pix).

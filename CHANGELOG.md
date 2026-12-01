@@ -2,6 +2,19 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versionamento: [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.0] - 2026-12-01
+
+### Added
+- `inter_emitir_cobranca` (R2): emite uma cobrança (boleto + Pix) com validação de CPF/CNPJ, UF e CEP, teto de valor, checagem de `seu_numero` repetido, multa/juros/mensagem opcionais, confirmação humana e verificação pelo `seu_numero` em resultado incerto.
+- `inter_alterar_cobranca` (R2): altera vencimento e/ou valor de cobrança em aberto, com prévia antes → depois.
+- `INTER_VALOR_MAXIMO` (padrão R$ 5.000): teto por cobrança emitida ou alterada.
+
+### Changed
+- `inter_cancelar_cobranca` envia o código oficial do motivo (`PAGODIRETOAOCLIENTE`, `APEDIDODOCLIENTE`, `ACERTOS`, `SUBSTITUICAO`) em vez de texto, como o módulo Perfex já faz em produção.
+
+### Security
+- Mensagem do boleto sem links, e-mails, chaves Pix ou números longos; logs só com `seu_numero` e código, sem dados do pagador.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

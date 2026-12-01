@@ -12,6 +12,7 @@ import type { CredentialStore, TokenProvider } from "./inter-auth.js";
 import type { Logger } from "./logger.js";
 import { registerArquivoTools } from "./tools/arquivos.js";
 import { registerCancelamentoTools } from "./tools/cancelamento.js";
+import { registerEmissaoTools } from "./tools/emissao.js";
 import { registerCobrancaTools } from "./tools/cobrancas.js";
 import { registerContaTools } from "./tools/conta.js";
 
@@ -42,6 +43,7 @@ export function createServerFactory(deps: ServerDeps): () => McpServer {
     registerCobrancaTools(server, deps);
     registerArquivoTools(server, deps);
     registerCancelamentoTools(server, deps);
+    registerEmissaoTools(server, deps);
     return server;
   };
 }
