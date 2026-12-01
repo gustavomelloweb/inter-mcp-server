@@ -223,3 +223,35 @@ São 8 tools, dentro da faixa de 5 a 12.
   - "Dar baixa" = este mesmo endpoint, com motivo padronizado, por exemplo "Pago por outra forma: dinheiro" ou "Cobrança cancelada pela empresa".
   - A API v3 **não tem endpoint para marcar como recebido**. A situação `MARCADO_RECEBIDO` só é definida pelo app ou Internet Banking do Inter.
 - `inter_emitir_cobranca` (R2) e `inter_alterar_cobranca` (R2, `PATCH`, até 30 min para refletir).
+
+---
+# Delta v0.2.0 (2026-12-01): cancelar e dar baixa
+
+## Operação nova
+`POST /cobranca/v3/cobrancas/{codigoSolicitacao}/cancelar`. Fonte: developers.inter.co/references/cobranca-bolepix (lida em 2026-12-01).
+- Escopo: `boleto-cobranca.write`. Limite: 120/min (10/min no pior caso).
+- Corpo: `{ "motivoCancelamento": string <= 50 }` (texto livre; exemplo oficial: "Devedor pagou por outra forma").
+- Resposta: **202** (assíncrona). Erros: 400, 403, 404, 500.
+- **Não existe endpoint para marcar como recebido** (situação `MARCADO_RECEBIDO` só pelo app ou Internet Banking). "Dar baixa" pela API = cancelar com o motivo de pagamento por outro meio.
+
+## Catálogo do delta
+| Tool | Risco | WRITE_LEVEL | Idempotente | Endpoint | Escopo |
+|---|---|---|---|---|---|
+| `inter_cancelar_cobranca` | **R3** | high | não* | `GET .../{codigo}` (pré-checagem) + `POST .../{codigo}/cancelar` | boleto-cobranca.read + .write |
+
+*Cancelar uma cobrança já cancelada não muda nada, mas o Inter pode devolver erro. A tool recusa antes de chamar se a situação não for A_RECEBER ou ATRASADO.
+
+### Tool Contract: inter_cancelar_cobranca
+- **Descrição:** cancela um boleto com Pix no Inter, ou "dá baixa" quando o cliente pagou por outro meio ou a cobrança foi cancelada no negócio. DESTRUTIVA: o boleto e o Pix deixam de poder ser pagos. Nunca executa na primeira chamada: confirmação humana (elicitation), ou prévia + token em sandbox. Se a cobrança foi emitida por outro sistema (ERP/CRM), prefira cancelar por ele para manter os dois lados iguais.
+- **Entrada:**
+  - `codigo_solicitacao` (UUID);
+  - `motivo`: `pago_por_outro_meio` | `cancelada_pela_empresa` | `emitida_por_engano` | `substituida_por_outra`;
+  - `forma_pagamento` (só com `pago_por_outro_meio`, obrigatória nesse caso): `dinheiro` | `pix_direto` | `transferencia` | `cartao` | `cheque` | `outro`;
+  - `confirmation_token`.
+  - Sem texto livre: o servidor monta o `motivoCancelamento` (até 50 caracteres) a partir dos enums, por exemplo "Pago por outro meio: Pix direto" ou "Cobrança cancelada pela empresa".
+- **Pré-checagem (GET):** a cobrança precisa existir e estar A_RECEBER ou ATRASADO. Senão, recusa com a situação atual e não chama o POST.
+- **Prévia:** operação, seu número, código, pagador (nome e documento mascarado), valor, vencimento, situação atual, motivo exato a enviar e ambiente.
+- **Saída:**
+  - "Cancelamento solicitado (HTTP 202)" + nova consulta. Se ainda não constar CANCELADO, explica que o processamento é assíncrono e orienta conferir com `inter_consultar_cobranca`.
+  - Resultado incerto (5xx, timeout): "pode ou não ter sido aplicado", com orientação de consultar a situação antes de repetir.
+- **Risco:** R3. Destrutiva e irreversível: o boleto cancelado não volta.

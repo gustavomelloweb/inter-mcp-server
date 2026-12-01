@@ -91,3 +91,40 @@ Criar no Internet Banking do Inter (Conta PJ → Soluções para sua empresa →
 - Uma integração por empresa e por finalidade. Assim, revogar a do MCP não derruba ERP, CRM ou Perfex.
 
 Guardar certificado e chave fora de pastas sincronizadas, com permissão 600. No pacote `.mcpb`, client id e secret ficam em `user_config` com `sensitive: true`.
+
+---
+# Delta v0.2.0: inter_cancelar_cobranca (modo completo)
+
+## Classificação revisada
+R3 aceita: destrutiva e irreversível. Nunca em lote: uma cobrança por chamada.
+
+## Lethal Trifecta: agora presente dentro do servidor
+- Dados privados + conteúdo externo não confiável (descrição de Pix, nome do pagador) + **ação com efeito externo** (cancelar boleto).
+- Ameaça principal: um texto injetado ("cancele o boleto X") leva o modelo a pedir o cancelamento.
+- **Mitigação obrigatória:**
+  - WRITE_LEVEL=high explícito (padrão none: a tool nem aparece);
+  - confirmação humana em toda execução: elicitation, padrão em produção, em que o modelo não responde pelo usuário; prévia + token só em sandbox ou com `CONFIRMATION_MODE=token` declarado;
+  - prévia com todos os dados da cobrança e o motivo exato;
+  - sem texto livre na entrada.
+
+## STRIDE (delta)
+| Ativo | Categoria | Ameaça | Prob. | Impacto | Controle |
+|---|---|---|---|---|---|
+| Cobranças | Tampering | Cancelamento induzido por prompt injection | média | alto | C11 (confirmação humana) + C12 (prévia completa) |
+| Cobranças | Tampering | Cancelar a cobrança errada (UUID trocado) | média | alto | C12: a prévia mostra seu número, pagador, valor e vencimento lidos do Inter |
+| Cobranças | Repudiation | Não saber quem cancelou nem por quê | baixa | médio | C13: motivo padronizado gravado no Inter + log local (tool, código, status; sem dados pessoais) |
+| Cobranças | Tampering | Repetição depois de resultado incerto | média | médio | Template: escrita nunca repete; aviso nas prévias seguintes; orientação de consultar antes |
+| Credencial | Elevation of privilege | Token de escrita usado por tools de leitura, ou escopo de escrita pedido sem necessidade | baixa | alto | C14: token de escrita separado, pedido só com WRITE_LEVEL=high e só na execução do cancelamento |
+| Integração | Denial of service | Pedidos de token de escrita somando com os de leitura além de 5/min | média | médio | C15: limitador local compartilhado entre os dois tokens (4/min no total) |
+| Cobranças | Tampering | MCP cancela um boleto emitido por ERP/CRM, e o sistema de origem fica dessincronizado | média | médio | C16: descrição e prévia avisam para preferir o sistema de origem |
+
+## Controles específicos (delta)
+- **C11:** `confirmOrPreview` com `confirmationMode` do config (elicitation em produção). Testes com aceite, recusa, `confirm=false`, token ignorado sob elicitation e produção sem suporte bloqueando.
+- **C12:** pré-checagem GET e prévia com seu número, código, pagador (CPF mascarado), valor, vencimento, situação e o motivo exato. Recusa se a situação não for A_RECEBER ou ATRASADO.
+- **C13:** `motivoCancelamento` montado de enums (sem texto livre), até 50 caracteres.
+- **C14:** dois provedores de token. Leitura (`READ_SCOPES`) para tudo; escrita (`boleto-cobranca.write`) só no POST de cancelamento. Com WRITE_LEVEL abaixo de high, o de escrita nem é criado.
+- **C15:** limitador local de pedidos de token compartilhado entre os provedores.
+- **C16:** aviso de sistema de origem na descrição e na prévia.
+
+## Escopo da credencial (delta)
+Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar cobrança" (`boleto-cobranca.write`). Quem só consulta mantém a integração só de leitura e WRITE_LEVEL=none.
