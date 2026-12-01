@@ -149,3 +149,12 @@ Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar c
 | C20 | Alteração de valor/vencimento de boleto que já foi pago ou cancelado | Pré-checagem: só A_RECEBER ou ATRASADO; prévia com antes → depois |
 | C21 | Texto livre na mensagem do boleto vira canal de phishing para o pagador (link, chave Pix de terceiros) | Mensagem só com letras, números e pontuação básica; recusa URLs, e-mails e sequências que pareçam chave Pix/telefone; até 5 linhas de 78 |
 | C22 | Dados pessoais do pagador em logs | Logs só com seuNumero e código; nunca CPF, nome, endereço |
+
+## Decisões após a auditoria do delta v0.3.0 (rodada 1: aprovado com ressalvas)
+- **M1**: resposta 200 fora do formato na emissão passa a ser tratada como escrita aplicada (sem "tente novamente"; aviso nas próximas prévias).
+- **M2**: mensagem do boleto endurecida: só letras latinas e dígitos ASCII; sem "palavra.palavra" ou " . dominio"; no máximo 7 dígitos na linha; sem hex com hífen (chave Pix aleatória); sem palavras de canal alternativo (pix, chave, whatsapp, zap, telegram, deposite, transfira, link). Os 17 casos da auditoria viraram teste.
+- **M3**: seu_numero comparado sem diferenciar maiúsculas; busca em duas janelas (emissão no último ano e vencimento no próximo ano, 100 por página); se o Inter indicar mais de uma página, a emissão é recusada; vencimento máximo reduzido para 1 ano.
+- **B1**: seu_numero vindo da API sanitizado na prévia da alteração.
+- **B2 (aceito)**: segunda alteração dentro da janela assíncrona de 30 min compara com o estado antigo; a prévia mostra o aviso "ATENÇÃO" de alteração em andamento.
+- **B3**: `INTER_VALOR_MAXIMO` recusa formato brasileiro com ponto de milhar ou vírgula.
+- **B4**: multa e juros com no máximo 2 casas; prévia avisa quando a multa passa de 2% para pessoa física (limite do CDC para consumidor).

@@ -45,7 +45,11 @@ const ConfigSchema = z.object({
   pdfDir: z.preprocess(blankToUndefined, localPath.optional()),
   /** Teto (R$) por cobrança emitida ou alterada pelo MCP (controle C17). */
   valorMaximo: z.preprocess(
-    blankToUndefined,
+    value => {
+      const v = blankToUndefined(value);
+      // "5.000" no formato brasileiro viraria R$ 5,00: recusa ponto de milhar e vírgula.
+      return typeof v === "string" && (/^\d{1,3}(\.\d{3})+$/.test(v.trim()) || v.includes(",")) ? "invalido" : v;
+    },
     z.coerce.number({ error: "use um valor em reais, ex.: 5000" }).min(2.5, { error: "mínimo R$ 2,50" }).max(10_000_000).default(5000)
   ),
   apiKey: z.preprocess(

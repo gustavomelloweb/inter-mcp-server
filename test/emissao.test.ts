@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { isSafeMensagem } from "../src/tools/emissao.js";
 import { isValidCpfCnpj, today } from "../src/tools/shared.js";
 import { type Harness, type RecordedCall, TEST_TOKEN, WRITE_TOKEN, connect, json, textOf } from "./helpers.js";
 
@@ -72,6 +73,34 @@ describe("CPF/CNPJ", () => {
   });
 });
 
+describe("mensagem do boleto (C21, casos da auditoria M2)", () => {
+  it.each([
+    "Pix: chave 3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+    "Nova chave 3f2a9c1e-7b4d-4e8a",
+    "Ref 3f2a9c1e-7b4d",
+    "Ligue (11)99999:9999",
+    "WhatsApp 11,99999,9999",
+    "Tel １１９９９９９９９９９",
+    "Tel ١١٩٩٩٩٩٩٩٩٩",
+    "Acesse golpe.site",
+    "t.co/abc",
+    "bit.do/x",
+    "pix.app/pagar",
+    "pagamento-golpe.xyz",
+    "golpe.сом",
+    "golpe . com",
+    "Pague via zap",
+    "Deposite na conta 1234",
+    "contato@golpe",
+    "CPF 123.456.789-09"
+  ])("recusa %s", text => expect(isSafeMensagem(text)).toBe(false));
+
+  it.each(["Fatura 1234 de dezembro", "Obrigado. Volte sempre!", "Referente ao serviço de hospedagem (12/2026)", "Não receber após 30 dias do vencimento.", "Multa de 2% após o vencimento"])(
+    "aceita %s",
+    text => expect(isSafeMensagem(text)).toBe(true)
+  );
+});
+
 describe("registro", () => {
   it("só com WRITE_LEVEL=high (nem standard, nem com cliente de escrita forçado)", async () => {
     for (const [level, force] of [["none", false], ["standard", false], ["standard", true]] as const) {
@@ -141,6 +170,45 @@ describe("emitir: entrada", () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain(ABERTA);
     expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("seu número em outra caixa (fat-1234 x FAT-1234): também conta como repetido (M3.1)", async () => {
+    harness = await connect(fakeInter({ existentes: [detalhe(ABERTA, "A_RECEBER", { seuNumero: "fat-1234" })] }), HIGH);
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain(ABERTA);
+  });
+
+  it("busca com mais de uma página: recusa por não poder garantir (M3.2)", async () => {
+    harness = await connect(call => (call.method === "GET" ? json(200, { ultimaPagina: false, totalPaginas: 3, cobrancas: [] }) : json(200, {})), HIGH);
+    const result = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/mais de uma página/);
+    expect(writes(harness)).toHaveLength(0);
+  });
+
+  it("busca por emissão (último ano) E por vencimento (próximo ano) (M3.3)", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    const filtros = harness.calls.filter(c => c.path === "cobranca/v3/cobrancas").map(c => c.url.searchParams.get("filtrarDataPor"));
+    expect(filtros).toEqual(["EMISSAO", "VENCIMENTO"]);
+  });
+
+  it("vencimento a mais de 1 ano: recusa", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    expect((await harness.client.callTool({ name: EMITIR, arguments: emitir({ vencimento: addDays(today(), 366) }) })).isError).toBe(true);
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it("multa/juros com mais de 2 casas: recusa (B4); multa > 2% para PF avisa na prévia", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    expect((await harness.client.callTool({ name: EMITIR, arguments: emitir({ multa_percentual: 2.123 }) })).isError).toBe(true);
+    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir({ multa_percentual: 5 }) }))).toMatch(/Código de Defesa do Consumidor/);
+  });
+
+  it("INTER_VALOR_MAXIMO no formato brasileiro (5.000 ou 5.000,00) é recusado na configuração (B3)", async () => {
+    await expect(connect(fakeInter(), { ...HIGH, INTER_VALOR_MAXIMO: "5.000" })).rejects.toThrow(/INTER_VALOR_MAXIMO|valor/);
+    await expect(connect(fakeInter(), { ...HIGH, INTER_VALOR_MAXIMO: "5000,00" })).rejects.toThrow(/INTER_VALOR_MAXIMO|valor/);
   });
 
   it("seu número só de cobranças canceladas: permite, com aviso na prévia", async () => {
@@ -241,6 +309,15 @@ describe("emitir: confirmação e execução", () => {
     expect(textOf(result)).toMatch(/PODE OU NÃO/);
     expect(textOf(result)).toMatch(/FAT-1234/);
     expect(writes(harness)).toHaveLength(1);
+    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }))).toContain("ATENÇÃO");
+  });
+
+  it("200 com resposta fora do formato: tratado como escrita aplicada, sem convite a repetir (M1)", async () => {
+    harness = await connect(fakeInter({ post: () => json(200, { codigo: "x" }) }), HIGH);
+    const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const result = await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: token } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).not.toMatch(/Tente novamente/);
     expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }))).toContain("ATENÇÃO");
   });
 

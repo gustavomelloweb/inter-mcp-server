@@ -8,7 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { annotationsFor, confirmationTokenSchema, confirmOrPreview, isRiskAllowed } from "../guards.js";
 import { ApiError, apiPath } from "../http-client.js";
-import { formatMoney, parseUpstream, safeTextInput, textResult } from "../output.js";
+import { formatMoney, parseUpstream, safeTextInput, sanitizeExternalText, textResult } from "../output.js";
 import type { ServerDeps } from "../server.js";
 import { CobrancaCompletaSchema } from "./cobrancas.js";
 import { addDays, br, codigoSolicitacaoInput, dateInput, formatDocument, isValidCpfCnpj, situacaoLabel, today } from "./shared.js";
@@ -25,7 +25,7 @@ const UFS = [
 const EM_ABERTO = new Set(["A_RECEBER", "ATRASADO"]);
 /** Situações que não impedem reutilizar o seuNumero. */
 const ENCERRADAS = new Set(["CANCELADO", "EXPIRADO", "FALHA_EMISSAO"]);
-const MAX_VENCIMENTO_DIAS = 730;
+const MAX_VENCIMENTO_DIAS = 365;
 
 const digits = (value: string) => value.replace(/[.\-/\s()]/g, "");
 
@@ -34,11 +34,24 @@ const valorInput = z
   .min(2.5, { error: "o Inter aceita no mínimo R$ 2,50" })
   .refine(v => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, { error: "use no máximo 2 casas decimais" });
 
-/** Uma linha da mensagem do boleto: texto simples, sem link, e-mail ou número longo (controle C21). */
-const linhaMensagem = safeTextInput(1, 78).refine(
-  v => !/(https?:|www\.|\.(com|br|net|org|io|me|ly)\b|@|\d[\d\s.\-/]{7,}\d)/i.test(v) && /^[\p{L}\p{N} .,;:!?()%$+\-/'"ºª°]+$/u.test(v),
-  { error: "só texto simples: sem links, e-mails, chaves Pix, telefones ou números longos" }
-);
+/**
+ * Uma linha da mensagem do boleto (controle C21, anti-phishing): só letras latinas (com acento), dígitos ASCII e
+ * pontuação simples; sem "palavra.palavra" (domínios), sem @, sem 8+ dígitos na linha, sem códigos hex com hífen
+ * (chave Pix aleatória) e sem pedidos de contato/pagamento por canal alternativo.
+ */
+export function isSafeMensagem(v: string): boolean {
+  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ0-9 .,;:!?()%$+\-/'"ºª°]+$/.test(v)) return false;
+  // Domínio: "palavra.palavra" colado, ou com espaço antes do ponto ("golpe . com"). Fim de frase ("Obrigado. Volte") passa.
+  if (/[A-Za-zÀ-ÿ0-9]\.[A-Za-zÀ-ÿ]{2,}/.test(v) || /\s\.\s*[A-Za-zÀ-ÿ]{2,}/.test(v)) return false;
+  if ((v.match(/\d/g) ?? []).length >= 8) return false;
+  if (/[0-9a-f]{4,}-[0-9a-f]{4,}/i.test(v)) return false;
+  if (/\b(pix|chave|whats|whatsapp|zap|wpp|telegram|transfira|deposite|link)\b/i.test(v)) return false;
+  return true;
+}
+
+const linhaMensagem = safeTextInput(1, 78).refine(isSafeMensagem, {
+  error: "só texto simples: sem links, domínios, e-mails, chaves Pix, telefones, números longos ou pedidos de pagamento por outro canal"
+});
 
 export const PagadorInput = z.strictObject({
   cpf_cnpj: z
@@ -73,24 +86,39 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
     return parseUpstream(CobrancaCompletaSchema, raw, "a cobrança", { logger });
   }
 
-  /** Cobranças emitidas no último ano com este seuNumero (controle C18). */
+  const ListaPaginada = z.object({
+    ultimaPagina: z.boolean().nullish(),
+    totalPaginas: z.number().int().nonnegative().nullish(),
+    cobrancas: z.array(CobrancaCompletaSchema)
+  });
+
+  /**
+   * Cobranças com este seuNumero (controle C18): emitidas no último ano OU com vencimento no próximo ano, cobrindo
+   * cobranças em aberto emitidas há muito tempo. Comparação sem diferenciar maiúsculas. Se o Inter devolver mais de
+   * uma página, a busca é inconclusiva e a emissão é recusada (conservador).
+   */
   async function porSeuNumero(seuNumero: string, signal: AbortSignal) {
-    const raw = await api.request({
-      method: "GET",
-      path: apiPath("cobranca", "v3", "cobrancas"),
-      query: {
-        dataInicial: addDays(today(), -365),
-        dataFinal: today(),
-        filtrarDataPor: "EMISSAO",
-        seuNumero,
-        "paginacao.itensPorPagina": 20,
-        "paginacao.paginaAtual": 0
-      },
-      signal
-    });
-    const parsed = parseUpstream(z.object({ cobrancas: z.array(CobrancaCompletaSchema) }), raw, "a lista de cobranças", { logger });
-    // O filtro do Inter é por igualdade, mas conferimos aqui também.
-    return parsed.cobrancas.filter(item => item.cobranca.seuNumero === seuNumero);
+    const hoje = today();
+    const janelas = [
+      { dataInicial: addDays(hoje, -365), dataFinal: hoje, filtrarDataPor: "EMISSAO" },
+      { dataInicial: hoje, dataFinal: addDays(hoje, 365), filtrarDataPor: "VENCIMENTO" }
+    ];
+    const achadas = new Map<string, z.infer<typeof CobrancaCompletaSchema>>();
+    let incompleta = false;
+    for (const janela of janelas) {
+      const raw = await api.request({
+        method: "GET",
+        path: apiPath("cobranca", "v3", "cobrancas"),
+        query: { ...janela, seuNumero, "paginacao.itensPorPagina": 100, "paginacao.paginaAtual": 0 },
+        signal
+      });
+      const parsed = parseUpstream(ListaPaginada, raw, "a lista de cobranças", { logger });
+      if (parsed.ultimaPagina === false || (parsed.totalPaginas ?? 1) > 1) incompleta = true;
+      for (const item of parsed.cobrancas) {
+        if ((item.cobranca.seuNumero ?? "").toUpperCase() === seuNumero.toUpperCase()) achadas.set(item.cobranca.codigoSolicitacao, item);
+      }
+    }
+    return { itens: [...achadas.values()], incompleta };
   }
 
   function tetoProblem(valor: number): string | undefined {
@@ -131,8 +159,8 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
           .default(0)
           .describe("Por quantos dias depois do vencimento ainda pode ser pago (0 a 60; padrão 0)"),
         pagador: PagadorInput.describe("Dados de quem vai pagar"),
-        multa_percentual: z.number().gt(0).max(10).optional().describe("Multa por atraso, em % (ex.: 2). Omita para sem multa"),
-        juros_percentual_mes: z.number().gt(0).max(10).optional().describe("Juros de mora ao mês, em % (ex.: 1). Omita para sem juros"),
+        multa_percentual: z.number().gt(0).max(10).multipleOf(0.01).optional().describe("Multa por atraso, em % (ex.: 2). Omita para sem multa"),
+        juros_percentual_mes: z.number().gt(0).max(10).multipleOf(0.01).optional().describe("Juros de mora ao mês, em % (ex.: 1). Omita para sem juros"),
         mensagem: z.array(linhaMensagem).min(1).max(5).optional().describe("Até 5 linhas de 78 caracteres impressas no boleto"),
         confirmation_token: confirmationTokenSchema
       }),
@@ -144,10 +172,14 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
       if (teto) return refuse(teto);
       const hoje = today();
       if (args.vencimento < hoje) return refuse(`Nada foi feito: o vencimento (${br(args.vencimento)}) já passou. Use hoje (${br(hoje)}) ou uma data futura.`);
-      if (args.vencimento > addDays(hoje, MAX_VENCIMENTO_DIAS)) return refuse("Nada foi feito: vencimento a mais de 2 anos. Confira a data.");
+      if (args.vencimento > addDays(hoje, MAX_VENCIMENTO_DIAS)) return refuse("Nada foi feito: vencimento a mais de 1 ano. Confira a data.");
 
       // C18: o seuNumero não pode repetir uma cobrança ainda válida.
-      const existentes = await porSeuNumero(args.seu_numero, signal);
+      const busca = await porSeuNumero(args.seu_numero, signal);
+      if (busca.incompleta) {
+        return refuse(`Nada foi feito: a busca por "${args.seu_numero}" no Inter voltou com mais de uma página, então não dá para garantir que ele não repete uma cobrança. Use um seu_numero mais específico.`);
+      }
+      const existentes = busca.itens;
       const ativa = existentes.find(item => !ENCERRADAS.has(item.cobranca.situacao));
       if (ativa) {
         return refuse(
@@ -208,7 +240,12 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
             ["E-mail", p.email],
             ...(p.telefone ? ([["Telefone", `(${p.telefone.slice(0, 2)}) ${p.telefone.slice(2)}`]] as [string, string][]) : []),
             ["Endereço", endereco],
-            ["Multa", args.multa_percentual ? `${args.multa_percentual}%` : "sem multa"],
+            [
+              "Multa",
+              args.multa_percentual
+                ? `${args.multa_percentual}%${args.multa_percentual > 2 && tipoPessoa === "FISICA" ? " (acima de 2%: para consumidor, o Código de Defesa do Consumidor limita a multa a 2%)" : ""}`
+                : "sem multa"
+            ],
             ["Juros", args.juros_percentual_mes ? `${args.juros_percentual_mes}% ao mês` : "sem juros"],
             ...(args.mensagem ? ([["Mensagem no boleto", args.mensagem.join(" | ")]] as [string, string][]) : []),
             ...(encerradas > 0 ? ([["Atenção", `já houve ${encerradas} cobrança(s) com este seu número, todas encerradas`]] as [string, string][]) : []),
@@ -219,12 +256,12 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
           let codigo: string | undefined;
           try {
             const raw = await apiWrite.request({ method: "POST", path: apiPath("cobranca", "v3", "cobrancas"), body, reference: args.seu_numero, signal });
-            codigo = parseUpstream(z.object({ codigoSolicitacao: z.string().regex(/^[0-9a-fA-F-]{36}$/) }), raw, "a resposta da emissão", { logger }).codigoSolicitacao;
+            codigo = parseUpstream(z.object({ codigoSolicitacao: z.string().regex(/^[0-9a-fA-F-]{36}$/) }), raw, "a resposta da emissão", { logger, write: true, reference: args.seu_numero }).codigoSolicitacao;
           } catch (error) {
             if (!(error instanceof ApiError) || error.outcome !== "inconclusive") throw error;
             // Resultado incerto (C18): procura pelo seuNumero antes de responder; nunca repete o POST.
             const depois = await porSeuNumero(args.seu_numero, signal).catch(() => undefined);
-            const criada = depois?.find(item => !ENCERRADAS.has(item.cobranca.situacao));
+            const criada = depois?.itens.find(item => !ENCERRADAS.has(item.cobranca.situacao));
             if (criada) {
               logger.info("emissão confirmada após resultado incerto", { tool: TOOL_EMITIR, reference: args.seu_numero });
               return textResult(
@@ -296,7 +333,7 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
       const hoje = today();
       if (args.novo_vencimento !== undefined) {
         if (args.novo_vencimento < hoje) return refuse(`Nada foi feito: o novo vencimento (${br(args.novo_vencimento)}) já passou.`);
-        if (args.novo_vencimento > addDays(hoje, MAX_VENCIMENTO_DIAS)) return refuse("Nada foi feito: vencimento a mais de 2 anos. Confira a data.");
+        if (args.novo_vencimento > addDays(hoje, MAX_VENCIMENTO_DIAS)) return refuse("Nada foi feito: vencimento a mais de 1 ano. Confira a data.");
       }
 
       // C20: só cobrança em aberto, e a resposta precisa ser da cobrança pedida.
@@ -328,7 +365,7 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
         preview: {
           operation: "alterar cobrança",
           fields: [
-            ["Seu número", c.seuNumero ?? "-"],
+            ["Seu número", sanitizeExternalText(c.seuNumero ?? "-", 30)],
             ["Código no Inter", codigo],
             ["Situação atual", situacaoLabel(c.situacao)],
             ["Vencimento", mudaVenc ? `${br(c.dataVencimento)} → ${br(args.novo_vencimento)}` : `${br(c.dataVencimento)} (sem mudança)`],
