@@ -194,3 +194,6 @@ Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar c
 - **N6**: emissão confirmada após resultado incerto guarda o código (liberação após cancelamento).
 - **Risco residual aceito (filtro do pagador)**: listas de terminações e palavras são incompletas por natureza; "golpe ponto com", telefone de 8–9 dígitos dividido entre campos, telefone fixo escrito "14, 3497, 1234" e nomes com letras fora do Latin-1 ou com Pix/Zap na razão social ficam com a prévia mostrada ao usuário (o filtro é uma segunda barreira, não a principal).
 - **Rodada 3 (0.3.2): APROVADO** (fingerprint 9b3a7072…d0a5). Baixas para depois: R1 razão social terminada em "Ltda. ME" / "Cia. Co" é recusada (escrever "Ltda ME"); R2 endereço numa linha só com mais de 10 dígitos, "Chave de Ouro Ltda" e MEI com outro número de 3+ dígitos no nome são recusados; R3 contornos residuais do filtro (segunda barreira).
+
+## Auditoria do delta 0.3.3 (aprovado com ressalvas, só baixas) — pendências
+B1 modo de erro sai com 0 quando o stdin fecha (supervisores não percebem); B2 trim de caminho antes da regra de caracteres de controle; B3 case-folding Unicode em opções (só alcança valores legais); B4 `~/` com HOME relativo (pré-existente); nits: `response_format` ignorado no servidor de erro, mensagens de enum em inglês.
