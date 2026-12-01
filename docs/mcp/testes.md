@@ -1,6 +1,6 @@
 # Relatório de testes: inter-mcp-server v0.1.0
 Responsável: @qa-evaluator · Data: 2026-12-01
-Commit: 6b31823 · Impressão digital: `d8ed7d647ed8cf7eabf62141751340a7fd243902568842a3cc53675460319ba1`
+Commit: c07a719 · Impressão digital: `92e6273db4bbdcca80ab8380e749f08f23818ad93a5096deefa6e20d70077458`
 
 ## Check
 `npm run check`: typecheck ok, lint ok, 228 testes ok (12 arquivos), build ok, smoke ok ("tools: 8 de leitura, 0 de escrita"). `npm audit --audit-level=high`: 0 vulnerabilidades.
