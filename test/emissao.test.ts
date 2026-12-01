@@ -126,7 +126,12 @@ describe("campos de texto do pagador (impressos no boleto)", () => {
     "１４９９７１２３４５６",
     "ｗｗｗ．golpe．com",
     "fulano＠gmail",
-    "gоlpe.cоm"
+    "gоlpe.cоm",
+    "golpe.fun",
+    "Novo píx do recebedor",
+    "Nova chave CNPJ do recebedor",
+    "siga no instagram",
+    "3f2a9c1e7b4d4f6a"
   ])("recusa %s", text => expect(isSafePagadorTexto(text)).toBe(false));
 
   it.each([
@@ -143,7 +148,11 @@ describe("campos de texto do pagador (impressos no boleto)", () => {
     "Av. Com. Pereira Inacio",
     "Rod. Com. Joao Ribeiro de Barros",
     "Quadra 1203 Sul, Alameda 12, Lote 15",
-    "CLN 112 Bloco C Loja 45 Sala 201"
+    "CLN 112 Bloco C Loja 45 Sala 201",
+    "Oba! Hortifruti",
+    "100% Pizza",
+    "Sala #12",
+    "Rua Chaves"
   ])("aceita %s", text => expect(isSafePagadorTexto(text)).toBe(true));
 
   const ok = (extra: Record<string, unknown>) => PagadorInput.safeParse({ ...pagador, ...extra }).success;
@@ -160,14 +169,42 @@ describe("campos de texto do pagador (impressos no boleto)", () => {
     expect(ok({ nome: "MARIA 52998224725 14997123456" })).toBe(false);
   });
 
-  it("endereço com vários números curtos é aceito; telefone dividido entre campos é recusado", () => {
-    expect(ok({ endereco: "Rua 15 de Novembro, 1234, Sala 1203" })).toBe(true);
-    expect(ok({ endereco: "Rua das Flores", numero: "1499712", complemento: "3456 ligue" })).toBe(false);
-    expect(ok({ endereco: "Rua 14 99712-3456" })).toBe(false);
-    expect(ok({ bairro: "Centro 14997123456" })).toBe(false);
+  it("CNPJ forjado não disfarça telefone no nome: o documento só é aceito isolado", () => {
+    expect(ok({ cpf_cnpj: "99712345000135", nome: "Ligue 14 997123456" })).toBe(false);
+    expect(ok({ cpf_cnpj: "14997123000153", nome: "Fone 14997123 456" })).toBe(false);
+    expect(ok({ nome: "MARIA 52998224725 ME 2" })).toBe(true);
+    expect(ok({ nome: "MARIA 52998224725 ME 14997123456" })).toBe(false);
+    expect(ok({ nome: "MARIA 52998224725 TEL 9971" })).toBe(false);
   });
 
-  it("site dividido entre campos é recusado", () => {
+  it.each(["14/99712/3456", "Ligue 14,99712,3456", "14+99712+3456", "14:99712:3456", "14'99712'3456", "14, 99712, 3456"])(
+    "telefone com outros separadores é recusado: %s",
+    text => {
+      expect(ok({ endereco: `Rua A ${text}` })).toBe(false);
+      expect(ok({ nome: `Maria ${text}` })).toBe(false);
+    }
+  );
+
+  it("endereços comuns com vários números são aceitos", () => {
+    expect(ok({ endereco: "Rua 15 de Novembro, 1234, Sala 1203" })).toBe(true);
+    expect(ok({ endereco: "Rua das Flores", numero: "1234", complemento: "1203" })).toBe(true);
+    expect(ok({ endereco: "Rua 3100", numero: "1234" })).toBe(true);
+    expect(ok({ endereco: "Rod. BR-153, km 452,5" })).toBe(true);
+  });
+
+  it("telefone num campo ou com DDD dividido entre campos do endereço é recusado", () => {
+    expect(ok({ endereco: "Rua 14 99712-3456" })).toBe(false);
+    expect(ok({ bairro: "Centro 14997123456" })).toBe(false);
+    expect(ok({ endereco: "Rua das Flores", numero: "1499712", complemento: "3456 ligue" })).toBe(false);
+    expect(ok({ complemento: "Tel 1499712", bairro: "3456 Centro" })).toBe(false);
+    expect(ok({ bairro: "Fone 1499712", cidade: "3456 Bauru" })).toBe(false);
+  });
+
+  it("site no fim de um campo ou dividido entre campos é recusado, com o erro no campo certo", () => {
+    expect(ok({ nome: "Acesse golpe. com" })).toBe(false);
+    const r = PagadorInput.safeParse({ ...pagador, endereco: "Pague em golpe. net" });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(["endereco"]);
     expect(ok({ nome: "Maria golpe.", endereco: "com/ Rua A" })).toBe(false);
   });
 });
@@ -463,6 +500,25 @@ describe("emitir: confirmação e execução", () => {
     const t2 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
     expect((await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t2 } })).isError).toBeFalsy();
     expect(writes(harness)).toHaveLength(2);
+  });
+
+  it("emissão confirmada após resultado incerto, cancelada e reemitida: liberada (N6)", async () => {
+    let fase = 0;
+    harness = await connect(call => {
+      if (call.method === "GET" && call.path === "cobranca/v3/cobrancas") {
+        return json(200, { cobrancas: fase === 0 ? [] : [detalhe(NOVO, fase === 1 ? "A_RECEBER" : "CANCELADO")] });
+      }
+      if (call.method === "POST") {
+        const first = fase === 0;
+        fase = Math.max(fase, 1);
+        return first ? json(503, {}) : json(200, { codigoSolicitacao: ABERTA });
+      }
+      return fakeInter()(call);
+    }, HIGH);
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t1 } }))).toMatch(/FOI emitida/);
+    fase = 2;
+    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }))).toContain("PRÉVIA");
   });
 
   it("valor alterado depois da prévia: token recusado", async () => {

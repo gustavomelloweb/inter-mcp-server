@@ -60,9 +60,9 @@ const linhaMensagem = safeTextInput(1, 78).refine(isSafeMensagem, {
  * dígitos ASCII e pontuação simples; sem links, domínios, e-mails, chaves, pedidos de contato por outro canal
  * nem números longos (telefone). CEP, telefone e CPF/CNPJ têm campos próprios.
  */
-const PAGADOR_CHARS = /^[A-Za-zÀ-ÖØ-öø-ÿ0-9 .,;:()&'"ºª°/+-]+$/;
+const PAGADOR_CHARS = /^[A-Za-zÀ-ÖØ-öø-ÿ0-9 .,;:()&'"ºª°/+!%#-]+$/;
 const TERMINACOES =
-  "com|br|net|org|io|app|site|xyz|me|co|ly|link|info|online|store|shop|pay|top|cc|vip|click|dev|tech|gg|digital|live|club|biz|tv|ai|to|us|bio|page|cloud";
+  "com|br|net|org|io|app|site|xyz|me|co|ly|link|info|online|store|shop|pay|top|cc|vip|click|dev|tech|gg|digital|live|club|biz|tv|ai|to|us|bio|page|cloud|fun|sbs|icu|lat|pro|vc|bet";
 const PAGADOR_LINK = /https?:|www\s*\./i;
 /** "golpe.com" (colado) ou "golpe .com" / "golpe . com" (espaço antes do ponto). */
 const PAGADOR_DOMINIO = new RegExp(`(?:[A-Za-zÀ-ÿ0-9]\\.|\\s\\.\\s*)(?:${TERMINACOES})\\b`, "i");
@@ -70,14 +70,28 @@ const PAGADOR_DOMINIO = new RegExp(`(?:[A-Za-zÀ-ÿ0-9]\\.|\\s\\.\\s*)(?:${TERMI
 const PAGADOR_DOMINIO_ESPACO = new RegExp(`[A-Za-zÀ-ÿ0-9]\\.\\s+(?:${TERMINACOES})(?:\\s*/|\\s*$)`, "i");
 /** Qualquer "palavra.palavra/" é endereço de site, seja qual for a terminação. */
 const PAGADOR_CAMINHO = /[A-Za-zÀ-ÿ0-9]\.[A-Za-zÀ-ÿ]{2,}\s*\//;
-const PAGADOR_HEX = /[0-9a-f]{4,}-[0-9a-f]{4,}/i;
-const PAGADOR_CANAL = /\b(pix|whats|whatsapp|zap|wpp|telegram)\b/i;
-/** Maior sequência de dígitos aceita, ignorando espaço, ponto, hífen e parênteses entre eles (telefone tem 8 ou mais). */
+const PAGADOR_HEX = /[0-9a-f]{4,}-[0-9a-f]{4,}|[0-9a-f]{16,}/i;
+/** Testado sem acentos ("píx" conta). */
+const PAGADOR_CANAL = /\b(pix|chave|whats|whatsapp|zap|zapp|wpp|telegram|insta|instagram)\b/i;
+/** Maior sequência de dígitos aceita num campo (telefone tem 8 ou mais). */
 const PAGADOR_MAX_SEQUENCIA = 7;
+/** Total de dígitos aceito num campo: pega telefone escrito com separadores que quebram a sequência ("14,99712,3456"). */
+const PAGADOR_MAX_TOTAL = 10;
+/** Sequência aceita juntando os campos do endereço: um telefone com DDD dividido entre campos tem 10 ou 11. */
+const PAGADOR_MAX_SEQUENCIA_CONJUNTO = 9;
 
+/**
+ * Maior sequência de dígitos, ignorando o que costuma separar um telefone: espaço, ponto, hífen, parênteses, barra,
+ * dois-pontos, ponto e vírgula, mais, aspas e vírgula colada. Vírgula seguida de espaço quebra a sequência
+ * (endereço numa linha só: "Rua X, 1234, Sala 1203").
+ */
 export function maiorSequenciaDeDigitos(texto: string): number {
-  return Math.max(0, ...(texto.match(/\d(?:[\s.\-()]*\d)*/g) ?? []).map(trecho => trecho.replace(/\D/g, "").length));
+  return Math.max(0, ...(texto.match(/\d(?:(?:[\s.\-()/:;+'"]|,(?!\s))*\d)*/g) ?? []).map(trecho => trecho.replace(/\D/g, "").length));
 }
+
+const totalDeDigitos = (texto: string) => texto.replace(/\D/g, "").length;
+const semNumeroLongo = (texto: string) => maiorSequenciaDeDigitos(texto) <= PAGADOR_MAX_SEQUENCIA && totalDeDigitos(texto) <= PAGADOR_MAX_TOTAL;
+const semAcentos = (texto: string) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
 /** Regras de conteúdo (sem a de números longos, que depende do campo). */
 export function isSafePagadorTexto(texto: string): boolean {
@@ -88,17 +102,28 @@ export function isSafePagadorTexto(texto: string): boolean {
     !PAGADOR_DOMINIO_ESPACO.test(texto) &&
     !PAGADOR_CAMINHO.test(texto) &&
     !PAGADOR_HEX.test(texto) &&
-    !PAGADOR_CANAL.test(texto)
+    !PAGADOR_CANAL.test(semAcentos(texto))
   );
 }
 
-/** As regras de conteúdo são aplicadas ao conjunto dos campos (ver os refines de PagadorInput). */
-const textoPagador = (min: number, max: number) => safeTextInput(min, max);
+const ERRO_TEXTO_PAGADOR =
+  "use só texto simples: sem links, sites (ex.: nome.com: escreva sem o ponto), e-mails, chaves, números longos ou pedidos de contato por Pix/WhatsApp";
 
-/** Tira do nome o CPF/CNPJ do próprio pagador (razão social de MEI costuma trazer o CPF ou a raiz do CNPJ). */
-export function nomeSemDocumento(nome: string, cpfCnpj: string): string {
-  const soDigitos = nome.replace(/[.\-/]/g, "");
-  return [cpfCnpj, cpfCnpj.slice(0, 8)].reduce((texto, doc) => texto.split(doc).join(" "), soDigitos);
+/** Regras de conteúdo em cada campo (o erro sai no campo certo) e, depois, no conjunto (ver os refines de PagadorInput). */
+const textoPagador = (min: number, max: number) => safeTextInput(min, max).refine(isSafePagadorTexto, { error: ERRO_TEXTO_PAGADOR });
+
+/**
+ * O nome não tem número longo? Razão social de MEI traz o CPF ou a raiz do CNPJ do próprio pagador: esse bloco é
+ * aceito, mas só isolado (sem outro dígito encostado) e desde que não sobre mais nenhuma sequência de 3+ dígitos,
+ * para um CNPJ forjado não servir de disfarce para um telefone.
+ */
+export function nomeSemNumeroLongo(nome: string, cpfCnpj: string): boolean {
+  const compacto = nome.replace(/(?<=\d)[.\-/](?=\d)/g, "");
+  for (const doc of [cpfCnpj, cpfCnpj.slice(0, 8)]) {
+    const isolado = new RegExp(`(?<![\\d][\\s]*)${doc}(?![\\s]*\\d)`);
+    if (isolado.test(compacto)) return maiorSequenciaDeDigitos(compacto.replace(isolado, " ")) <= 2;
+  }
+  return semNumeroLongo(nome);
 }
 
 export const PagadorInput = z
@@ -124,24 +149,23 @@ export const PagadorInput = z
       .optional()
       .describe("Telefone com DDD (opcional)")
   })
-  // Números longos: no nome, fora o CPF/CNPJ do próprio pagador; no endereço, somando logradouro, número e
-  // complemento (um telefone dividido entre campos sai inteiro no boleto).
-  .refine(p => maiorSequenciaDeDigitos(nomeSemDocumento(p.nome, p.cpf_cnpj)) <= PAGADOR_MAX_SEQUENCIA, {
+  // Números longos (telefone): em cada campo; no nome, fora o CPF/CNPJ do próprio pagador; e juntando os campos
+  // do endereço na ordem em que saem no boleto (telefone com DDD dividido entre campos).
+  .refine(p => nomeSemNumeroLongo(p.nome, p.cpf_cnpj), {
     path: ["nome"],
-    error: "o nome tem um número longo (telefone?): deixe só o nome ou a razão social"
+    error: "o nome tem um número longo (telefone?): deixe só o nome ou a razão social (o CPF/CNPJ do próprio pagador pode ficar)"
   })
-  .refine(p => maiorSequenciaDeDigitos([p.endereco, p.numero, p.complemento].filter(Boolean).join(" ")) <= PAGADOR_MAX_SEQUENCIA, {
+  .refine(p => [p.endereco, p.numero, p.complemento, p.bairro, p.cidade].every(campo => campo === undefined || semNumeroLongo(campo)), {
     path: ["endereco"],
-    error: "endereço, número e complemento juntos formam um número longo (telefone?): confira os campos"
+    error: "endereço, número, complemento, bairro ou cidade com número longo (telefone?): confira os campos"
   })
-  .refine(p => [p.bairro, p.cidade].every(campo => maiorSequenciaDeDigitos(campo) <= PAGADOR_MAX_SEQUENCIA), {
-    path: ["bairro"],
-    error: "bairro ou cidade com número longo"
-  })
+  .refine(
+    p => maiorSequenciaDeDigitos([p.endereco, p.numero, p.complemento, p.bairro, p.cidade].filter(Boolean).join(" ")) <= PAGADOR_MAX_SEQUENCIA_CONJUNTO,
+    { path: ["endereco"], error: "os campos do endereço juntos formam um número longo (telefone?): confira os campos" }
+  )
   .refine(p => isSafePagadorTexto([p.nome, p.endereco, p.numero, p.complemento, p.bairro, p.cidade].filter(Boolean).join(" ")), {
     path: ["nome"],
-    error:
-      "nome, endereço, bairro e cidade aceitam só texto simples: sem links, sites (ex.: nome.com: escreva sem o ponto), e-mails, chaves ou pedidos de contato por Pix/WhatsApp"
+    error: `os campos do pagador juntos formam um link, site ou pedido de contato. ${ERRO_TEXTO_PAGADOR}`
   });
 
 export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void {
@@ -382,6 +406,8 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
             const depois = await porSeuNumero(args.seu_numero, signal).catch(() => undefined);
             const criada = depois?.itens.find(item => !ENCERRADAS.has(item.cobranca.situacao));
             if (criada) {
+              // Com o código, a liberação após um cancelamento também vale para este caso.
+              emitidas.set(chave, { at: Date.now(), codigo: criada.cobranca.codigoSolicitacao });
               logger.info("emissão confirmada após resultado incerto", { tool: TOOL_EMITIR, reference: args.seu_numero });
               return textResult(
                 `A cobrança "${args.seu_numero}" FOI emitida (verificado no Inter depois de uma resposta incerta). Não emita de novo. Código: ${criada.cobranca.codigoSolicitacao}.`

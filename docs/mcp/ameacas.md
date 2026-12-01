@@ -183,3 +183,13 @@ Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar c
 - **B3**: entradas vencidas de `emitidas` são removidas a cada consulta.
 - **B4**: diagnóstico só manda marcar a permissão com 400/401/403; outras falhas viram aviso.
 - **B5/B6**: trava no módulo (`comTrava` em shared.ts), com chave única por cobrança entre alterar e cancelar; alerta também para aumento acima de 2 vezes. `emitidas` continua no registro (stdio): numa migração para HTTP precisa de estado compartilhado. Aceito: duas alterações confirmadas em sequência geram dois PATCH (o segundo só é avisado em prévias novas).
+
+## Auditoria do delta 0.3.2, rodada 2 (aprovado com ressalvas) → correções
+- **N1a/N5**: regras de conteúdo voltam a rodar em cada campo (erro no campo certo), além do conjunto.
+- **N1b**: sequência de dígitos ignora também / : ; + aspas e vírgula colada; total de dígitos por campo limitado a 10.
+- **N1c**: CPF/raiz do CNPJ do pagador no nome só é aceito isolado e sem sobra de 3+ dígitos.
+- **N2**: sequência conferida juntando endereço, número, complemento, bairro e cidade (limite 9: telefone com DDD dividido é recusado).
+- **N3 (parcial)**: mais terminações, palavras sem acento, "chave"/"insta(gram)", hex de 16+.
+- **N4 (parcial)**: aceitos `! % #`; número + complemento numéricos e ruas numeradas aceitos.
+- **N6**: emissão confirmada após resultado incerto guarda o código (liberação após cancelamento).
+- **Risco residual aceito (filtro do pagador)**: listas de terminações e palavras são incompletas por natureza; "golpe ponto com", telefone de 8–9 dígitos dividido entre campos, telefone fixo escrito "14, 3497, 1234" e nomes com letras fora do Latin-1 ou com Pix/Zap na razão social ficam com a prévia mostrada ao usuário (o filtro é uma segunda barreira, não a principal).
