@@ -1,0 +1,44 @@
+{
+  "name": "inter-mcp-server",
+  "version": "0.1.0",
+  "description": "Servidor MCP para a API Banco Inter (gerado pelo velosite-mcp-builder)",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "inter-mcp-server": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs",
+    "audit": "npm audit --audit-level=high",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run smoke",
+    "fingerprint": "node scripts/fingerprint.mjs",
+    "mutate": "node scripts/mutate.mjs",
+    "start:dev": "node --env-file=.env dist/index.js",
+    "ping": "npm run build && node --env-file-if-exists=.env scripts/ping.mjs",
+    "inspector": "npx -y @modelcontextprotocol/inspector@2.11.0 node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "^2.3.1",
+    "@types/node": "^22.20.5",
+    "eslint": "^10.13.0",
+    "globals": "^17.13.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.72.0",
+    "vitest": "^5.0.5"
+  }
+}

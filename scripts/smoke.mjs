@@ -1,0 +1,99 @@
+/**
+ * Smoke test do build: sobe dist/index.js por stdio (e por HTTP, quando o projeto tem o transporte HTTP),
+ * como um cliente MCP real faria. Não chama a API externa. Rode depois de `npm run build`.
+ * Sai com código != 0 em qualquer falha.
+ */
+import { strict as assert } from "node:assert";
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+
+const source = readFileSync(new URL("../src/constants.ts", import.meta.url), "utf8");
+const keyEnv = /API_KEY_ENV = "([A-Z0-9_]+)"/.exec(source)?.[1];
+const prefix = /SERVICE_NAME = "([a-z0-9_]+)"/.exec(source)?.[1];
+assert.ok(keyEnv && prefix, "não foi possível ler API_KEY_ENV/SERVICE_NAME de src/constants.ts");
+
+async function withServer(env, fn) {
+  const client = new Client({ name: "smoke-test", version: "1.0.0" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["dist/index.js"],
+      env: { ...getDefaultEnvironment(), [keyEnv]: "smoke-test-key-000000", ...env },
+      stderr: "pipe"
+    })
+  );
+  try {
+    await fn(client);
+  } finally {
+    await client.close();
+  }
+}
+
+// 1. Sem chave: precisa recusar iniciar, com mensagem clara e sem stack trace.
+const noKey = spawnSync(process.execPath, ["dist/index.js"], { env: { PATH: process.env.PATH ?? "" }, encoding: "utf8" });
+assert.equal(noKey.status, 1, "o servidor deveria recusar iniciar sem a chave");
+assert.match(noKey.stderr, new RegExp(keyEnv), "a mensagem deveria citar a variável da chave");
+assert.equal(noKey.stdout, "", "nada pode ir para stdout");
+
+// 2. Padrão (só leitura): nenhuma tool de escrita aparece.
+let readOnlyNames = [];
+await withServer({}, async client => {
+  const { tools } = await client.listTools();
+  readOnlyNames = tools.map(tool => tool.name);
+  assert.ok(tools.length > 0, "nenhuma tool registrada");
+  for (const tool of tools) {
+    assert.ok(tool.name.startsWith(`${prefix}_`), `tool sem prefixo do serviço: ${tool.name}`);
+    assert.equal(tool.annotations?.readOnlyHint, true, `tool não-leitura exposta em WRITE_LEVEL=none: ${tool.name}`);
+  }
+  const invalid = await client.callTool({ name: tools[0].name, arguments: { __invalid__: true } });
+  assert.equal(invalid.isError, true, "argumento desconhecido deveria ser recusado");
+});
+
+// 3. WRITE_LEVEL=high: tools de escrita aparecem, todas marcadas como não-leitura.
+await withServer({ WRITE_LEVEL: "high" }, async client => {
+  const { tools } = await client.listTools();
+  const extra = tools.filter(tool => !readOnlyNames.includes(tool.name));
+  for (const tool of extra) assert.notEqual(tool.annotations?.readOnlyHint, true, `${tool.name} deveria ser escrita`);
+  console.error(`tools: ${readOnlyNames.length} de leitura, ${extra.length} de escrita`);
+});
+
+// 4. Transporte HTTP (só se o projeto o inclui): sobe de verdade, exige token e atende um cliente MCP.
+const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+if (pkg.dependencies?.express) {
+  const token = randomBytes(32).toString("hex");
+  const port = 20_000 + Math.floor(Math.random() * 40_000);
+  const child = spawn(process.execPath, ["dist/index.js"], {
+    env: { ...getDefaultEnvironment(), [keyEnv]: "smoke-test-key-000000", TRANSPORT: "http", HTTP_PORT: String(port), MCP_HTTP_TOKEN: token },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("o servidor HTTP não subiu em 10s")), 10_000);
+      let log = "";
+      child.stderr.on("data", chunk => {
+        log += chunk;
+        if (log.includes("servidor MCP em HTTP")) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.on("exit", code => reject(new Error(`o servidor HTTP saiu com código ${code}: ${log.slice(0, 500)}`)));
+    });
+    const url = `http://127.0.0.1:${port}/mcp`;
+    const anonymous = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(anonymous.status, 401, "HTTP sem token deveria responder 401");
+    const client = new Client({ name: "smoke-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map(tool => tool.name).sort(), [...readOnlyNames].sort(), "HTTP deveria expor as mesmas tools do stdio");
+    await client.close();
+    console.error("HTTP OK: 401 sem token, cliente MCP atendido com token");
+  } finally {
+    child.kill();
+  }
+}
+
+console.error("Smoke test OK");

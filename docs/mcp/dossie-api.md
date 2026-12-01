@@ -1,0 +1,203 @@
+# API Surface Dossier: Banco Inter (API PJ)
+
+Data: 2026-12-01 · Responsável: @api-cartographer
+
+## Fontes (oficiais, lidas em 2026-12-01)
+- Cobrança v3 (Boleto com Pix): https://developers.inter.co/references/cobranca-bolepix
+- Banking v2 (extrato, saldo): https://developers.inter.co/references/banking
+- Autenticação OAuth: https://developers.inter.co/references/token
+- Sandbox: https://developers.inter.co/sandbox
+
+A Boleto V2 foi descontinuada em 04/05/2026 (aviso no topo da referência de cobrança). Só a Cobrança v3 é usada.
+
+Comportamento observado na integração real do módulo Perfex da Velosite (sandbox e produção, nov/2026). É **evidência complementar**, não fonte: (a) resposta de listagem logo após a emissão; (b) 429 após cerca de 10 emissões/min; (c) sandbox só responde em dias úteis, 8h–20h; (d) HTTP 500 esporádico em GET de cobrança, resolvido no retry.
+
+## Autenticação
+- **mTLS obrigatório** em todas as chamadas (inclusive o token), com certificado (.crt) e chave (.key) emitidos ao criar a integração no Internet Banking. O certificado de sandbox vale 30 dias; o de produção, 1 ano (validade lida do próprio certificado: notAfter).
+- **OAuth2 client credentials**: `POST /oauth/v2/token`, `application/x-www-form-urlencoded`, campos `client_id`, `client_secret`, `grant_type=client_credentials`, `scope` (vários escopos separados por espaço).
+- Resposta: `access_token`, `token_type`, `expires_in`, `scope`. O token vale 60 minutos e deve ser reutilizado.
+- **Rate limit do token: 5 chamadas/min.** Cache de token é obrigatório.
+- Chamadas usam `Authorization: Bearer <access_token>`.
+- Cabeçalho opcional `x-conta-corrente`: só números com dígito, sem zeros à esquerda. Necessário quando a integração tem mais de uma conta.
+
+### Escopos usados
+| Escopo | Uso | Versão |
+|---|---|---|
+| `extrato.read` | saldo, extrato | v0.1 |
+| `boleto-cobranca.read` | listar, consultar, sumário, PDF, webhook (GET), callbacks | v0.1 |
+| `boleto-cobranca.write` | cancelar (v0.2), emitir e editar (v0.3) | futuro |
+
+## Ambientes
+| Ambiente | URL base |
+|---|---|
+| Sandbox | `https://cdpj-sandbox.partners.uatinter.co` |
+| Produção | `https://cdpj.partners.bancointer.com.br` |
+
+Os caminhos começam em `/oauth/v2`, `/banking/v2` e `/cobranca/v3`, então a URL base fica sem caminho.
+
+No sandbox, extrato e saldo devolvem dados fictícios, que servem só para validar a requisição.
+
+## Paginação
+- Cobranças: `paginacao.paginaAtual` (padrão 0), `paginacao.itensPorPagina` (padrão 100, máximo 1000). A resposta traz `totalPaginas`, `totalElementos`, `primeiraPagina`, `ultimaPagina`, `numeroDeElementos` e `cobrancas[]`.
+- Extrato completo: `pagina` (padrão 0) e `tamanhoPagina` (padrão 50, máximo 10.000). O modo scroll (`scrollEnabled`, `scrollId`) não é usado: só um scroll ativo por conta, e ele expira em 6 minutos. A resposta traz `totalPaginas`, `totalElementos`, `ultimaPagina`, `primeiraPagina`, `tamanhoPagina`, `numeroDeElementos` e `transacoes[]`.
+- Callbacks do webhook: `pagina` (padrão 0), `tamanhoPagina` (de 10 a 50).
+
+## Limites
+| Operação | Limite documentado |
+|---|---|
+| Token | 5/min |
+| Cobranças: listar, consultar, sumário, PDF | 120/min (a página também mostra 10/min; tratar 10/min como o pior caso) |
+| Extrato, extrato completo, saldo | 10/min |
+| Webhook (GET) | 5/min |
+| Callbacks (GET) | 10/min |
+
+A documentação não cita `Retry-After`. O servidor faz no máximo 2 tentativas em 429/5xx de leitura, com espera crescente, e avisa o modelo para não insistir.
+
+## Formato de erro
+Corpo `application/json` ou `application/problem+json`, com `title`, `detail`, `timestamp`, `status` (às vezes) e `violacoes[]` (lista de objetos com a razão por campo). Status usados: 400, 403, 404, 500, 503 e 504.
+
+## Idempotência
+- Leituras: idempotentes.
+- Emissão (v0.3): o Inter monta uma chave de idempotência com `seuNumero` + `valorNominal` + `dataVencimento` + `cpfCnpj`, que vale por 30 minutos. Equivale a `body-field` sobre `seuNumero`.
+- Cancelamento (v0.2): resposta 202 (assíncrono). Para saber se foi aplicado, consulte a cobrança e confira se `situacao` = `CANCELADO`.
+
+## Lacunas e verificação no sandbox (Wave 0)
+1. Campos de cada item de `transacoes[]` (extrato completo): a documentação não expande o exemplo. Verificar no sandbox e mapear só campos estáveis (data, tipo C/D, valor, título/descrição, tipo de transação).
+2. Período máximo da listagem de cobranças: não documentado. Limitar a 366 dias e verificar.
+3. Escopos realmente concedidos à integração de sandbox atual (criada em 30/11/2026, válida até 30/12/2026): verificar com um pedido de token só de leitura.
+4. Formato do `scope` devolvido no token (para a tool de diagnóstico).
+5. Se `x-conta-corrente` vazio é aceito em integração de conta única (esperado: omitir o cabeçalho).
+
+## Constantes do servidor (src/constants.ts)
+- `API_BASE_URLS`: sandbox `https://cdpj-sandbox.partners.uatinter.co`, produção `https://cdpj.partners.bancointer.com.br`.
+- **Autenticação**: o template usa chave estática (`authHeaders(apiKey)`). O Inter exige mTLS e um token OAuth. Mudança necessária (Wave 0):
+  - novo módulo `src/inter-auth.ts`: carrega certificado e chave do disco, cria um `undici.Agent` com `connect: { cert, key }`, pede o token com os escopos de leitura e guarda em memória até 5 min antes de vencer. Em 401 renova uma única vez;
+  - o `http-client` passa a receber o `dispatcher` mTLS e um provedor de token, em vez de `apiKey`. Todas as proteções do template ficam (validação de caminho, limite de bytes, retry só em leitura, classificação de escrita, redação de segredos).
+- `API_KEY_ENV`: substituído por `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CERT_PATH`, `INTER_KEY_PATH` e, opcional, `INTER_CONTA_CORRENTE`. `validateApiKeyForEnv`: confere que certificado e chave existem, são legíveis só pelo dono (aviso se as permissões forem abertas) e que o certificado não venceu.
+- `PING_PATH`: `cobranca/v3/cobrancas/sumario`, com `PING_QUERY` de `dataInicial` = `dataFinal` = hoje (barato, só leitura).
+- `RETRY_POLICY`: `retryStatuses` [429, 500, 502, 503, 504]; `maxAttempts` 2; `waitHeaders` ["retry-after"]; orçamento total de 20 s.
+- `IDEMPOTENCY`: `{ kind: "body-field", field: "seuNumero" }` (só importa na v0.3).
+- `WRITE_INCONCLUSIVE_STATUSES`: [408, 409] (só importa na v0.2+).
+- `extractUpstreamErrorDetail`: `title` + `detail` + até 3 itens de `violacoes` (campo: razão).
+- `SERVICE_TIMEZONE`: America/Sao_Paulo.
+
+## Catálogo do MVP (v0.1.0)
+| Tool | Risco | WRITE_LEVEL | Idempotente | Endpoint | Escopo |
+|---|---|---|---|---|---|
+| `inter_verificar_configuracao` | R0 | none | sim | `POST /oauth/v2/token` (só leitura de escopos) | — |
+| `inter_consultar_saldo` | R0 | none | sim | `GET /banking/v2/saldo` | extrato.read |
+| `inter_consultar_extrato` | R0 | none | sim | `GET /banking/v2/extrato/completo` | extrato.read |
+| `inter_listar_cobrancas` | R0 | none | sim | `GET /cobranca/v3/cobrancas` | boleto-cobranca.read |
+| `inter_consultar_cobranca` | R0 | none | sim | `GET /cobranca/v3/cobrancas/{codigoSolicitacao}` | boleto-cobranca.read |
+| `inter_resumir_cobrancas` | R0 | none | sim | `GET /cobranca/v3/cobrancas/sumario` | boleto-cobranca.read |
+| `inter_salvar_pdf_cobranca` | R0 | none | sim | `GET /cobranca/v3/cobrancas/{codigoSolicitacao}/pdf` | boleto-cobranca.read |
+| `inter_consultar_webhook` | R0 | none | sim | `GET /cobranca/v3/cobrancas/webhook` e `GET .../webhook/callbacks` | boleto-cobranca.read |
+
+São 8 tools, dentro da faixa de 5 a 12.
+
+## Tool Contracts
+
+### inter_verificar_configuracao
+- **Descrição**: mostra se o MCP está pronto. Informa:
+  - ambiente (sandbox/produção);
+  - conta corrente configurada (mascarada);
+  - escopos que o Inter concedeu;
+  - validade do certificado (dias restantes);
+  - WRITE_LEVEL.
+
+  Use primeiro quando algo falhar.
+- **Entrada**: nenhuma.
+- **Saída**: `{ ambiente, contaCorrente: "****1234" | null, escoposConcedidos[], certificado: { validoAte, diasRestantes }, writeLevel }`. Nunca devolve client id, secret, token ou caminho completo dos arquivos.
+- **Texto livre externo**: nenhum.
+- **Risco**: R0. Pede um token (consome 1 das 5/min). Reaproveita o token do cache quando houver.
+
+### inter_consultar_saldo
+- **Descrição**: saldo da conta: disponível, bloqueados e limite. Se receber uma data, devolve só o saldo disponível daquele dia.
+- **Entrada**: `data?` (AAAA-MM-DD, não futura, até 5 anos atrás).
+- **Saída**: `{ dataReferencia, disponivel, bloqueadoCheque?, bloqueadoJudicialmente?, bloqueadoAdministrativo?, limite? }` em reais (número com 2 casas), com uma versão em texto pt-BR.
+- **Texto livre externo**: nenhum.
+- **Risco**: R0.
+
+### inter_consultar_extrato
+- **Descrição**: movimentações (entradas e saídas) de um período de até 90 dias, com filtro por tipo de operação e de transação. Paginado.
+- **Entrada**:
+  - `dataInicio`, `dataFim` (AAAA-MM-DD; fim ≥ início; no máximo 90 dias; não futuras);
+  - `tipoOperacao?` (`C` entrada | `D` saída);
+  - `tipoTransacao?` (PIX, CAMBIO, ESTORNO, INVESTIMENTO, TRANSFERENCIA, PAGAMENTO, BOLETO_COBRANCA, OUTROS);
+  - `pagina?` (≥ 0, padrão 0);
+  - `tamanhoPagina?` (1 a 100, padrão 50).
+- **Saída**: `{ pagina, totalPaginas, totalElementos, ultimaPagina, transacoes: [{ data, tipoOperacao, tipoTransacao, valor, titulo, descricao }], totais: { entradas, saidas } da página }`.
+- **Texto livre externo**: `titulo` e `descricao` (podem conter nome e mensagem de quem pagou ou recebeu; não confiável).
+- **Risco**: R0.
+
+### inter_listar_cobrancas
+- **Descrição**: lista cobranças (boleto + Pix) de um período, por data de vencimento, emissão ou pagamento. Filtros: situação, pagador, CPF/CNPJ, seu número e tipo.
+- **Entrada**:
+  - `dataInicial`, `dataFinal` (AAAA-MM-DD; no máximo 366 dias);
+  - `filtrarDataPor?` (VENCIMENTO | EMISSAO | PAGAMENTO);
+  - `situacao?` (enum oficial);
+  - `pessoaPagadora?` (até 100 caracteres);
+  - `cpfCnpjPessoaPagadora?` (só dígitos, 11 ou 14);
+  - `seuNumero?` (até 15);
+  - `tipoCobranca?` (SIMPLES | PARCELADO | RECORRENTE);
+  - `ordenarPor?` e `tipoOrdenacao?` (enums oficiais);
+  - `pagina?` (≥ 0);
+  - `itensPorPagina?` (1 a 100, padrão 50).
+- **Saída**:
+  - `{ pagina, totalPaginas, totalElementos, ultimaPagina, cobrancas: [...] }`;
+  - cada cobrança: `{ codigoSolicitacao, seuNumero, situacao, dataEmissao, dataVencimento, valorNominal, valorTotalRecebido?, dataSituacao?, origemRecebimento?, pagador: { nome, cpfCnpj mascarado se CPF } }`.
+- **Texto livre externo**: `pagador.nome`.
+- **Risco**: R0.
+
+### inter_consultar_cobranca
+- **Descrição**: detalhe de uma cobrança pelo código do Inter: situação, valores, multa, mora, descontos, pagador, linha digitável, código de barras e Pix copia e cola.
+- **Entrada**: `codigoSolicitacao` (UUID).
+- **Saída**:
+  - cobrança completa (CPF do pagador por inteiro, porque é consulta de um registro só);
+  - boleto: `nossoNumero`, `linhaDigitavel`, `codigoBarras`;
+  - pix: `txid`, `pixCopiaECola`.
+- **Texto livre externo**: nome, endereço e e-mail do pagador; mensagens do boleto.
+- **Risco**: R0.
+
+### inter_resumir_cobrancas
+- **Descrição**: totais por situação (quantidade e valor) num período. Mais barato que listar quando a pergunta é "quanto tenho a receber/recebido/vencido".
+- **Entrada**: os mesmos filtros de listar, sem paginação nem ordenação.
+- **Saída**: `[{ situacao, quantidade, valor }]` + total geral.
+- **Texto livre externo**: nenhum.
+- **Risco**: R0.
+
+### inter_salvar_pdf_cobranca
+- **Descrição**: baixa o PDF do boleto (com código de barras e QR Code Pix) e salva na pasta configurada. Devolve o caminho do arquivo, não o conteúdo.
+- **Entrada**: `codigoSolicitacao` (UUID).
+- **Saída**: `{ arquivo: "<INTER_PDF_DIR>/boleto-<seuNumero ou código>-<data>.pdf", bytes }`.
+- **Texto livre externo**: nenhum.
+- **Risco**: R0 na API (leitura). Grava um arquivo local. Controles:
+  - pasta fixa na configuração;
+  - nome gerado pelo servidor, sem entrada livre;
+  - não sobrescreve arquivos;
+  - verifica a assinatura `%PDF`;
+  - limite de 5 MB.
+
+### inter_consultar_webhook
+- **Descrição**: diagnóstico das notificações. Mostra o webhook cadastrado no Inter e, se pedido, os últimos callbacks enviados (sucesso ou falha), por período ou cobrança.
+- **Entrada**:
+  - `incluirCallbacks?` (bool);
+  - `dataHoraInicio?`, `dataHoraFim?` (ISO; no máximo 7 dias);
+  - `codigoSolicitacao?`;
+  - `pagina?`.
+- **Saída**: `{ webhookUrl (host + caminho, sem query string), criacao, atualizacao, callbacks?: [...] }`.
+- **Texto livre externo**: a URL do webhook (configurada por terceiros) e as respostas dos callbacks.
+- **Risco**: R0.
+
+## Descartado (e motivo)
+- Pagamento de boleto, Pix enviado, TED, agendamentos (`/banking/v2/pagamento`, `/banking/v2/pix`): movem dinheiro para fora. Proibido no escopo.
+- Criar/editar/excluir webhook e reenviar callbacks: R1–R2 sobre a integração de outros sistemas da empresa. Fora de escopo.
+- Extrato em PDF: o extrato em dados cobre a necessidade. Pode entrar depois.
+- Pagar cobrança (sandbox): só sandbox. Fica como script de teste, não como tool.
+- Qualquer tool de passagem genérica ou de URL livre: proibido.
+
+## Roadmap (não entra na v0.1)
+- `inter_cancelar_cobranca` (R3): `POST /cobranca/v3/cobrancas/{codigoSolicitacao}/cancelar`, corpo `{ motivoCancelamento }` (texto até 50 caracteres), resposta 202.
+  - "Dar baixa" = este mesmo endpoint, com motivo padronizado, por exemplo "Pago por outra forma: dinheiro" ou "Cobrança cancelada pela empresa".
+  - A API v3 **não tem endpoint para marcar como recebido**. A situação `MARCADO_RECEBIDO` só é definida pelo app ou Internet Banking do Inter.
+- `inter_emitir_cobranca` (R2) e `inter_alterar_cobranca` (R2, `PATCH`, até 30 min para refletir).

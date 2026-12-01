@@ -1,0 +1,140 @@
+/**
+ * Teste de mutação das proteções da infraestrutura: quebra cada proteção de propósito, uma por vez,
+ * e confirma que a suíte de testes FALHA. Mutação que "sobrevive" = proteção sem teste.
+ * Roda numa CÓPIA temporária do projeto: o código-fonte de verdade nunca é alterado, nem se o processo
+ * for interrompido no meio.
+ * Mutação "desatualizada" = o trecho não existe mais exatamente uma vez: atualize a lista abaixo.
+ * Uso: npm run mutate   (opcional: npm run mutate -- <filtro por nome>)
+ *
+ * Ao criar tools reais, acrescente mutações das proteções delas (ex.: tirar a prévia de uma tool R2).
+ */
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+/** Tempo máximo de uma rodada da suíte; estourar conta como mutação detectada (a suíte não passou). */
+const RUN_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** [nome, arquivo, trecho original, trecho mutado] ou [nome, arquivo, [[original, mutado], ...]] (várias trocas juntas) */
+const MUTATIONS = [
+  ["token: uso único", "src/guards.ts", "if (used.has(payload.n))", "if (false)"],
+  ["token: atrelado aos argumentos", "src/guards.ts", "if (payload.h !== hashArgs(args))", "if (false)"],
+  ["token: atrelado à tool", "src/guards.ts", "if (payload.v !== 2 || payload.t !== tool)", "if (payload.v !== 2)"],
+  ["token: atrelado ao ambiente", "src/guards.ts", "if (payload.s !== scope)", "if (false)"],
+  ["token: época do processo", "src/guards.ts", "if (payload.p !== epoch)", "if (false)"],
+  ["token: expiração", "src/guards.ts", "if (payload.e < now())", "if (false)"],
+  ["token: assinatura canônica", "src/guards.ts", "given.toString(\"base64url\") !== signature || ", ""],
+  ["elicitation: exige confirm true", "src/guards.ts", "if (answer?.confirm !== true)", "if (false)"],
+  ["elicitation: bloqueio sem suporte", "src/guards.ts", "if (!canElicit) {\n      return errorResult(", "if (false) {\n      return errorResult("],
+  ["WRITE_LEVEL", "src/guards.ts", "return RISK_RANK[risk] <= LEVEL_MAX[level];", "return true;"],
+  ["escrita nunca repete", "src/http-client.ts", "const attempts = isRead ? Math.max(1, RETRY_POLICY.maxAttempts) : 1;", "const attempts = Math.max(1, RETRY_POLICY.maxAttempts);"],
+  ["escrita 5xx inconclusiva", "src/http-client.ts", "if (!isRead && (response.status >= 500 || ", "if (!isRead && (false || "],
+  ["escrita 408/409 inconclusiva", "src/http-client.ts", " || WRITE_INCONCLUSIVE_STATUSES.includes(response.status)", ""],
+  [
+    "orçamento de leitura conta o timeout",
+    "src/http-client.ts",
+    "if (now() - startedAll + delay + deps.config.timeoutMs <= RETRY_POLICY.totalBudgetMs) {\n            await response.body",
+    "if (now() - startedAll + delay <= RETRY_POLICY.totalBudgetMs) {\n            await response.body"
+  ],
+  ["aviso de escrita incerta na prévia", "src/guards.ts", "const warning =\n    pending.length > 0", "const warning =\n    false"],
+  ["registro de escrita incerta", "src/guards.ts", "service.recordUncertain(tool, error.reference ?? `mcp-${nonce}`, error.outcome);", "void 0;"],
+  ["escrita 2xx ilegível = aplicada", "src/http-client.ts", "appliedMessage(response.status, reason, req.reference), false, \"applied\"", "appliedMessage(response.status, reason, req.reference), false, \"not_applied\""],
+  ["escrita ignora cancelamento após envio", "src/http-client.ts", "const signal = isRead ? AbortSignal.any([req.signal, timeout]) : timeout;", "const signal = AbortSignal.any([req.signal, timeout]);"],
+  ["detalhe de erro sem a chave", "src/http-client.ts", "sanitizeExternalText(redactString(raw, secrets), 500)", "sanitizeExternalText(raw, 500)"],
+  ["segmento de caminho seguro", "src/http-client.ts", "|| isUnsafeSegment(value)", ""],
+  [
+    "caminho dentro da URL base (as duas camadas)",
+    "src/http-client.ts",
+    [
+      ['throw new Error("Caminho de API inválido.");', "void 0;"],
+      ['throw new Error("Caminho de API fora da URL base.");', "void 0;"]
+    ]
+  ],
+  ["placeholder .invalid bloqueado", "src/http-client.ts", "if (isPlaceholderUrl(baseUrl) && !deps.allowPlaceholderUrls)", "if (false)"],
+  ["limite de tamanho da resposta", "src/http-client.ts", "if (total > MAX_RESPONSE_BYTES) {", "if (false) {"],
+  ["sanitização de texto externo", "src/output.ts", "text = text.replace(INVISIBLE, \"\").replace(", "text = text.replace("],
+  ["markdown: links e HTML", "src/output.ts", ".replace(/[\\\\[\\]!<>]/g, char => `\\\\${char}`)", ""],
+  ["entrada de texto segura", "src/output.ts", "!/[\\n\\r\\u2028\\u2029]/.test(value) && ", ""],
+  ["dinheiro em centavos exatos", "src/output.ts", ".transform(value => Math.round(value * 100) / 100)", ""],
+  ["valor mínimo de 1 centavo", "src/output.ts", '.refine(value => Math.round(value * 100) >= 1, { error: "o valor mínimo é 0,01" })', ""],
+  ["token HTTP forte", "src/config.ts", "else if (!isStrongToken(data.httpToken)) {", "else if (false) {"],
+  ["allowlist fora do loopback", "src/config.ts", "if (!isLoopbackHost(data.httpHost) && data.allowedHosts.length === 0) {", "if (false) {"],
+  ["produção exige elicitation", "src/config.ts", "data.mcpEnv === \"production\" ? \"elicitation\" : \"auto\"", "\"auto\""],
+  ["autenticação HTTP", "src/http.ts", "if (match?.[1] && timingSafeEqual(digest(match[1]), expected)) {", "if (true) {"],
+  ["log: campos sensíveis", "src/logger.ts", "SENSITIVE_KEY.test(key) ? REDACTED : ", ""],
+  ["log: segredos codificados em URL", "src/logger.ts", "new Set([secret, encodeURIComponent(secret), encodeURI(secret)])", "new Set([secret])"]
+];
+
+const filter = process.argv[2];
+// Projeto só stdio: src/http.ts é um stub sem autenticação a testar.
+const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const hasHttp = Boolean(pkg.dependencies?.express);
+const selected = MUTATIONS.filter(([name, file]) => (!filter || name.includes(filter)) && (hasHttp || file !== "src/http.ts"));
+
+// Cópia de trabalho: tudo menos artefatos; node_modules entra por link (sem reinstalar).
+const SKIP = new Set(["node_modules", "dist", "coverage", ".git", "docs", "evals"]);
+const work = mkdtempSync(join(tmpdir(), "mcp-mutate-"));
+// .env locais (com a chave real) nunca são copiados para a pasta temporária.
+const isLocalEnv = name => name.startsWith(".env") && name !== ".env.example";
+cpSync(root, work, {
+  recursive: true,
+  filter: source => {
+    const parts = relative(root, source).split(/[\\/]/);
+    return !SKIP.has(parts[0] ?? "") && !isLocalEnv(parts.at(-1) ?? "");
+  }
+});
+symlinkSync(join(root, "node_modules"), join(work, "node_modules"), "junction");
+const vitest = join(work, "node_modules", "vitest", "vitest.mjs");
+const cleanup = () => rmSync(work, { recursive: true, force: true });
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    cleanup();
+    process.exit(130);
+  });
+}
+
+const survived = [];
+const stale = [];
+const hung = [];
+try {
+  const baseline = spawnSync(process.execPath, [vitest, "run", "--reporter=dot", "--silent"], { cwd: work, encoding: "utf8", timeout: RUN_TIMEOUT_MS });
+  if (baseline.status !== 0) {
+    console.error("A suíte já falha sem mutação: rode npm test e corrija antes do teste de mutação.");
+    process.exitCode = 1;
+  } else {
+    for (const [name, file, from, to] of selected) {
+      const path = join(work, file);
+      const original = readFileSync(path, "utf8");
+      const pairs = Array.isArray(from) ? from : [[from, to]];
+      if (pairs.some(([search]) => original.split(search).length !== 2)) {
+        stale.push(`${name} (${file})`);
+        continue;
+      }
+      try {
+        writeFileSync(path, pairs.reduce((text, [search, replacement]) => text.replace(search, () => replacement), original));
+        const run = spawnSync(process.execPath, [vitest, "run", "--reporter=dot", "--silent"], { cwd: work, encoding: "utf8", timeout: RUN_TIMEOUT_MS });
+        // Tempo esgotado não prova nada (a mutação pode só travar a suíte): vai para revisão humana.
+        if (run.error?.code === "ETIMEDOUT") {
+          console.error(`TEMPO ESGOTADO  ${name}`);
+          hung.push(name);
+          continue;
+        }
+        const killed = run.status !== 0;
+        console.error(`${killed ? "detectada " : "SOBREVIVEU"}  ${name}`);
+        if (!killed) survived.push(name);
+      } finally {
+        writeFileSync(path, original);
+      }
+    }
+    console.error(`\n${selected.length - survived.length - stale.length - hung.length}/${selected.length} mutações detectadas pelos testes.`);
+    if (hung.length > 0) console.error(`Tempo esgotado (revise: a suíte travou em vez de falhar):\n- ${hung.join("\n- ")}`);
+    if (stale.length > 0) console.error(`Desatualizadas (atualize scripts/mutate.mjs):\n- ${stale.join("\n- ")}`);
+    if (survived.length > 0) console.error(`Proteções SEM teste:\n- ${survived.join("\n- ")}`);
+    process.exitCode = survived.length > 0 || stale.length > 0 || hung.length > 0 ? 1 : 0;
+  }
+} finally {
+  cleanup();
+}
