@@ -58,3 +58,10 @@ Nenhum teste automatizado toca a rede. Os pares certificado/chave dos testes sã
 - **Windows**: os testes de chmod e de link simbólico são pulados no Windows. O alvo é macOS e Linux.
 
 ## Chave 1: aprovada
+
+## v0.2.0 (Wave 4)
+- `test/cancelamento.test.ts`: registro por WRITE_LEVEL, entrada fechada (enums, refine forma/motivo, sem texto livre), pré-checagem por situação, prévia completa com CPF mascarado, token (uso único, atrelado aos argumentos), elicitation (aceite, recusa, cancelamento, confirm=false), produção sem elicitation bloqueada, 202 com processamento pendente, 400, 5xx com verificação, nome hostil do pagador.
+- `test/inter-auth.test.ts`: `createInterAuth` (sem token de escrita abaixo de high; escopo só de escrita; cota somada).
+- `test/http-client.test.ts`: `Accept` inclui `application/problem+json`.
+- Total: 277 testes; mutações 83/83.
+- Teste real no sandbox: ver revisoes/wave-4.md.
