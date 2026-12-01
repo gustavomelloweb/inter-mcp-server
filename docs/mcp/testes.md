@@ -1,9 +1,9 @@
 # Relatório de testes: inter-mcp-server v0.1.0
 Responsável: @qa-evaluator · Data: 2026-12-01
-Commit: c07a719 · Impressão digital: `92e6273db4bbdcca80ab8380e749f08f23818ad93a5096deefa6e20d70077458`
+Commit: 9949ddc · Impressão digital: `7e21c07f5da0046b2a0863b97963ed412360686e09206286618c2f24248fc8e3` (refeito depois das correções da auditoria; a versão anterior, c07a719/92e6273d…, foi a auditada na 1ª rodada)
 
 ## Check
-`npm run check`: typecheck ok, lint ok, 228 testes ok (12 arquivos), build ok, smoke ok ("tools: 8 de leitura, 0 de escrita"). `npm audit --audit-level=high`: 0 vulnerabilidades.
+`npm run check`: typecheck ok, lint ok, 240 testes ok (12 arquivos), build ok, smoke ok ("tools: 8 de leitura, 0 de escrita"). `npm audit --audit-level=high`: 0 vulnerabilidades.
 
 ## Pirâmide
 | Camada | Arquivos | Testes |
@@ -40,7 +40,7 @@ Nenhum teste automatizado toca a rede. Os pares certificado/chave dos testes sã
 | Exposição: nenhuma tool de escrita em listTools, nem com WRITE_LEVEL=high | coberto (contract e smoke) |
 
 ## Mutações
-`npm run mutate`: **61/61 detectadas**, nenhuma sobrevivente nem desatualizada.
+`npm run mutate`: **72/72 detectadas**, nenhuma sobrevivente nem desatualizada (61 da 1ª rodada + 11 das correções da auditoria: pausa e limite de token, token recém-emitido, recarga das credenciais, Pix BR Code com CRC, CPF e e-mail só com opt-in, erro de pasta sem caminho, avisos validados, 429 sem retry, corpo não JSON ignorado, detalhe de erro com Markdown seguro).
 - 33 do template: token, elicitation, WRITE_LEVEL, retry só em leitura, escrita incerta, caminho seguro, limites, sanitização, Markdown, logger.
 - 11 da autenticação do Inter: renovação única em 401, cache, pedido compartilhado, escopo só leitura, 429 sem retry, par, vencido, pasta sincronizada, chmod, mensagem sem pasta, caminho absoluto.
 - 17 das tools:
