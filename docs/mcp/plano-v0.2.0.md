@@ -1,5 +1,5 @@
 # Plano do delta: inter-mcp-server v0.2.0
-Status: aguardando confirmação
+Status: confirmado em 2026-12-01 (Gustavo: "Sim, confirmo"; teste real no sandbox autorizado: criar e cancelar 1 boleto MCPTEST1).
 
 ## Resumo
 - Nova tool `inter_cancelar_cobranca` (R3), visível só com `WRITE_LEVEL=high`.

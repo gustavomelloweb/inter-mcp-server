@@ -29,10 +29,13 @@ const HOSTILE =
   "A".repeat(5000);
 
 describe("matriz adversarial: argumentos", () => {
-  it("o catálogo tem exatamente as 8 tools do plano", async () => {
+  it("catálogo: 8 tools de leitura por padrão; com WRITE_LEVEL=high, + inter_cancelar_cobranca", async () => {
+    harness = await connect(() => json(404, {}));
+    expect((await harness.client.listTools()).tools.map(tool => tool.name).sort()).toEqual(Object.keys(VALID_ARGS).sort());
+    await harness.close();
     harness = await connect(() => json(404, {}), { WRITE_LEVEL: "high" });
     const { tools } = await harness.client.listTools();
-    expect(tools.map(tool => tool.name).sort()).toEqual(Object.keys(VALID_ARGS).sort());
+    expect(tools.map(tool => tool.name).sort()).toEqual([...Object.keys(VALID_ARGS), "inter_cancelar_cobranca"].sort());
   });
 
   it.each(Object.keys(VALID_ARGS))("%s recusa campo desconhecido sem chamar a API", async name => {

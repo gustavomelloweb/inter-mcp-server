@@ -91,7 +91,7 @@ const PixSchema = z
   })
   .nullish();
 
-const CobrancaCompletaSchema = z.object({ cobranca: CobrancaCoreSchema, boleto: BoletoSchema, pix: PixSchema });
+export const CobrancaCompletaSchema = z.object({ cobranca: CobrancaCoreSchema, boleto: BoletoSchema, pix: PixSchema });
 
 const ListaSchema = z.object({
   totalPaginas: z.number().int().nonnegative().nullish(),

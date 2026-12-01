@@ -5,10 +5,11 @@
  */
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { ConfigError, loadConfig } from "./config.js";
-import { API_BASE_URLS, READ_SCOPES, RETRY_POLICY, SERVER_NAME } from "./constants.js";
+import { API_BASE_URLS, RETRY_POLICY, SERVER_NAME } from "./constants.js";
 import { createConfirmationService } from "./guards.js";
 import { createApiClient } from "./http-client.js";
-import { CredentialError, createCredentialStore, createMtlsFetch, createTokenProvider } from "./inter-auth.js";
+import { CredentialError, createCredentialStore, createMtlsFetch } from "./inter-auth.js";
+import { createInterAuth } from "./inter-clients.js";
 import { createLogger } from "./logger.js";
 import { createServerFactory } from "./server.js";
 
@@ -44,11 +45,14 @@ async function main(): Promise<void> {
     logger.warn(error instanceof CredentialError ? error.message : "Certificado do Inter não pôde ser carregado.");
   }
   const mtlsFetch = createMtlsFetch(credentials);
-  const auth = createTokenProvider({ config, scopes: READ_SCOPES, fetch: mtlsFetch, logger });
+  // Token de leitura sempre; token de escrita só com WRITE_LEVEL=high, usado só no POST de cancelamento (C14).
+  // Os dois dividem um limitador: somados, nunca passam da cota do Inter (C15).
+  const { auth, writeAuth } = createInterAuth({ config, fetch: mtlsFetch, logger });
   const api = createApiClient({ config, logger, auth, fetch: mtlsFetch });
+  const apiWrite = writeAuth ? createApiClient({ config, logger, auth: writeAuth, fetch: mtlsFetch }) : undefined;
   const scope = `${config.mcpEnv}|${new URL(API_BASE_URLS[config.mcpEnv]).origin}`;
   const confirmations = createConfirmationService({ scope });
-  const factory = createServerFactory({ config, api, confirmations, logger, inter: { credentials, auth } });
+  const factory = createServerFactory({ config, api, apiWrite, confirmations, logger, inter: { credentials, auth } });
 
   if (config.transport === "http") {
     const { startHttpServer } = await import("./http.js");

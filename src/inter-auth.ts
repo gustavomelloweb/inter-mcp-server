@@ -192,12 +192,32 @@ export interface TokenProvider {
   activeSecrets(): string[];
 }
 
+/** Limitador de pedidos de token compartilhável entre provedores (leitura e escrita), controle C15. */
+export interface TokenLimiter {
+  /** Registra um pedido se houver espaço no último minuto; devolve false se o limite foi atingido. */
+  take(now: number): boolean;
+}
+
+export function createTokenLimiter(maxPerMinute: number = TOKEN_REQUESTS_PER_MINUTE): TokenLimiter {
+  const recent: number[] = [];
+  return {
+    take(now) {
+      while (recent.length > 0 && now - (recent[0] ?? 0) >= 60_000) recent.shift();
+      if (recent.length >= maxPerMinute) return false;
+      recent.push(now);
+      return true;
+    }
+  };
+}
+
 export interface TokenProviderDeps {
   config: Pick<Config, "clientId" | "apiKey" | "mcpEnv" | "timeoutMs">;
   scopes: readonly string[];
   fetch: typeof fetch;
   logger: Logger;
   now?: () => number;
+  /** Limitador compartilhado (padrão: um próprio). Use o mesmo para os tokens de leitura e escrita. */
+  limiter?: TokenLimiter;
   /** Só para testes: substitui a URL base. */
   baseUrl?: string;
 }
@@ -211,8 +231,8 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
   let inflight: Promise<string> | undefined;
   /** Depois de 429 ou credencial recusada, nenhum pedido sai até este instante (cota de 5 tokens/min, C7). */
   let blocked: { until: number; error: ApiError } | undefined;
-  /** Instantes dos últimos pedidos de token: no máximo TOKEN_REQUESTS_PER_MINUTE por minuto. */
-  const recent: number[] = [];
+  /** No máximo TOKEN_REQUESTS_PER_MINUTE pedidos por minuto, somando os provedores que compartilham o limitador. */
+  const limiter = deps.limiter ?? createTokenLimiter();
   /** Momento em que o token atual foi emitido (evita renovar de novo logo depois de um 401). */
   let issuedAt = 0;
 
@@ -222,9 +242,7 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
   }
 
   async function requestToken(): Promise<string> {
-    const at = now();
-    while (recent.length > 0 && at - (recent[0] ?? 0) >= 60_000) recent.shift();
-    if (recent.length >= TOKEN_REQUESTS_PER_MINUTE) {
+    if (!limiter.take(now())) {
       throw new ApiError(
         429,
         "Muitos pedidos de token ao Inter no último minuto (a integração aceita 5). Aguarde 1 minuto antes de nova consulta.",
@@ -232,7 +250,6 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
         "read"
       );
     }
-    recent.push(at);
     const body = new URLSearchParams({
       client_id: deps.config.clientId,
       client_secret: deps.config.apiKey,

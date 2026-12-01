@@ -16,6 +16,8 @@ export const TEST_KEY = "test-key-0123456789";
 /** Client ID fictício (formato UUID) e token OAuth fictício. */
 export const TEST_CLIENT_ID = "11111111-2222-4333-8444-555555555555";
 export const TEST_TOKEN = "tok-test-0123456789abcdef";
+/** Token fictício de ESCRITA (deve aparecer só no POST de cancelamento). */
+export const WRITE_TOKEN = "tok-write-0123456789abcdef";
 /** Variáveis mínimas válidas (os arquivos não são lidos em loadConfig). */
 export const BASE_ENV: Record<string, string> = {
   [API_KEY_ENV]: TEST_KEY,
@@ -116,7 +118,10 @@ export interface Harness {
 
 export interface ConnectOptions {
   auth?: TokenProvider;
+  writeAuth?: TokenProvider;
   credentials?: CredentialStore;
+  /** Só para testes de guarda: cria o cliente de escrita mesmo sem WRITE_LEVEL=high. */
+  forceApiWrite?: boolean;
   /** Simula um cliente com elicitation: responde a cada pedido de confirmação. */
   elicit?: (message: string) => { action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> };
 }
@@ -131,7 +136,11 @@ export async function connect(route: Route, env: Record<string, string> = {}, op
   const api = createApiClient({ config, logger, auth, fetch, sleep: async () => {}, allowPlaceholderUrls: true });
   const confirmations = createConfirmationService({ scope: `${config.mcpEnv}|test` });
   const credentials = options.credentials ?? fakeCredentials();
-  const server = createServerFactory({ config, api, confirmations, logger, inter: { credentials, auth } })();
+  // Como em index.ts: cliente de escrita (token próprio) só com WRITE_LEVEL=high.
+  const writeAuth = options.writeAuth ?? fakeAuth(WRITE_TOKEN);
+  const apiWrite =
+    config.writeLevel === "high" || options.forceApiWrite ? createApiClient({ config, logger, auth: writeAuth, fetch, sleep: async () => {}, allowPlaceholderUrls: true }) : undefined;
+  const server = createServerFactory({ config, api, apiWrite, confirmations, logger, inter: { credentials, auth } })();
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const elicitations: { message: string }[] = [];

@@ -12,6 +12,7 @@ import {
   excessiveScopes,
   loadCredentials
 } from "../src/inter-auth.js";
+import { createInterAuth } from "../src/inter-clients.js";
 import { TEST_CLIENT_ID, TEST_KEY, fakeFetch, json, silentLogger } from "./helpers.js";
 
 /** Gera um par certificado/chave autoassinado de teste (nunca uma credencial real). */
@@ -374,5 +375,29 @@ describe("excessiveScopes (controle C2)", () => {
       excessiveScopes(["extrato.read", "boleto-cobranca.read", "pagamento-pix.write", "pix.write", "webhook.write", "pagamento-boleto.read"])
     ).toEqual(["pagamento-pix.write", "pix.write", "webhook.write", "pagamento-boleto.read"]);
     expect(excessiveScopes(["extrato.read", "boleto-cobranca.read", "boleto-cobranca.write"])).toEqual([]);
+  });
+});
+
+describe("createInterAuth (controles C14, C15)", () => {
+  it("sem WRITE_LEVEL=high não existe token de escrita", () => {
+    for (const writeLevel of ["none", "standard"] as const) {
+      const { fetch } = fakeFetch(() => json(200, tokenBody()));
+      expect(createInterAuth({ config: { ...config, writeLevel }, fetch, logger: silentLogger() }).writeAuth).toBeUndefined();
+    }
+  });
+
+  it("token de escrita pede SÓ o escopo de escrita", async () => {
+    const { fetch, calls } = fakeFetch(() => json(200, tokenBody("tok-write-0123456789", 3600, "boleto-cobranca.write")));
+    const { writeAuth } = createInterAuth({ config: { ...config, writeLevel: "high" }, fetch, logger: silentLogger() });
+    await writeAuth?.getToken();
+    expect((calls[0]?.body as { scope?: string } | undefined)?.scope).toBe("boleto-cobranca.write");
+  });
+
+  it("leitura e escrita dividem a cota: somados, no máximo 4 pedidos por minuto", async () => {
+    const { fetch, calls } = fakeFetch(() => json(500, {}));
+    const { auth, writeAuth } = createInterAuth({ config: { ...config, writeLevel: "high" }, fetch, logger: silentLogger() });
+    for (let i = 0; i < 4; i++) await expect(auth.getToken()).rejects.toBeInstanceOf(ApiError);
+    await expect(writeAuth?.getToken()).rejects.toThrow(/Muitos pedidos de token/);
+    expect(calls).toHaveLength(4);
   });
 });

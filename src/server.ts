@@ -11,12 +11,15 @@ import type { ApiClient } from "./http-client.js";
 import type { CredentialStore, TokenProvider } from "./inter-auth.js";
 import type { Logger } from "./logger.js";
 import { registerArquivoTools } from "./tools/arquivos.js";
+import { registerCancelamentoTools } from "./tools/cancelamento.js";
 import { registerCobrancaTools } from "./tools/cobrancas.js";
 import { registerContaTools } from "./tools/conta.js";
 
 export interface ServerDeps {
   config: Config;
   api: ApiClient;
+  /** Cliente com o token de ESCRITA (boleto-cobranca.write). Existe só com WRITE_LEVEL=high. */
+  apiWrite?: ApiClient | undefined;
   confirmations: ConfirmationService;
   logger: Logger;
   /** Credenciais e token do Inter, para o diagnóstico (nunca expõe valores). */
@@ -38,6 +41,7 @@ export function createServerFactory(deps: ServerDeps): () => McpServer {
     registerContaTools(server, deps);
     registerCobrancaTools(server, deps);
     registerArquivoTools(server, deps);
+    registerCancelamentoTools(server, deps);
     return server;
   };
 }
