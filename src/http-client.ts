@@ -10,6 +10,7 @@
 import type { Config } from "./config.js";
 import {
   API_BASE_URLS,
+  CONTA_CORRENTE_HEADER,
   MAX_RESPONSE_BYTES,
   RETRY_POLICY,
   SERVICE_DISPLAY_NAME,
@@ -19,6 +20,7 @@ import {
   authHeaders,
   extractUpstreamErrorDetail
 } from "./constants.js";
+import type { TokenProvider } from "./inter-auth.js";
 import { type Logger, redactString } from "./logger.js";
 import { sanitizeExternalText } from "./output.js";
 
@@ -211,8 +213,10 @@ export function isPlaceholderUrl(url: string): boolean {
 }
 
 export interface ApiClientDeps {
-  config: Pick<Config, "apiKey" | "mcpEnv" | "timeoutMs">;
+  config: Pick<Config, "apiKey" | "mcpEnv" | "timeoutMs"> & Partial<Pick<Config, "clientId" | "contaCorrente">>;
   logger: Logger;
+  /** Token OAuth do Inter (mTLS). Obrigatório: o client secret nunca vai como Bearer. */
+  auth: Pick<TokenProvider, "getToken" | "invalidate" | "activeSecrets">;
   fetch?: typeof fetch;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
@@ -247,11 +251,12 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
   const baseUrl = deps.baseUrl ?? API_BASE_URLS[deps.config.mcpEnv];
-  const secrets = [deps.config.apiKey];
+  const staticSecrets = [deps.config.apiKey, ...(deps.config.clientId ? [deps.config.clientId] : [])];
+  const secrets = (): string[] => [...staticSecrets, ...deps.auth.activeSecrets()];
 
   /** Detalhe da API para o modelo: primeiro remove segredos, depois sanitiza e corta. */
   const cleanDetail = (raw: string | undefined): string | undefined =>
-    raw ? sanitizeExternalText(redactString(raw, secrets), 500) || undefined : undefined;
+    raw ? sanitizeExternalText(redactString(raw, secrets()), 500) || undefined : undefined;
 
   return {
     async request(req: ApiRequest): Promise<unknown> {
@@ -262,19 +267,32 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       const isRead = IDEMPOTENT.has(req.method);
       const attempts = isRead ? Math.max(1, RETRY_POLICY.maxAttempts) : 1;
       const headers: Record<string, string> = {
-        ...authHeaders(deps.config.apiKey),
         Accept: "application/json",
         "User-Agent": `${SERVER_NAME}/${SERVER_VERSION}`
       };
+      if (deps.config.contaCorrente) headers[CONTA_CORRENTE_HEADER] = deps.config.contaCorrente;
       if (req.body !== undefined) headers["Content-Type"] = "application/json";
       if (req.idempotency) headers[req.idempotency.name] = req.idempotency.value;
       const startedAll = now();
       const notSent = isRead ? "read" : "not_applied";
+      /** Token renovado no máximo UMA vez por chamada, depois de um 401 (cota de 5 tokens/min). */
+      let authRetried = false;
 
-      for (let attempt = 1; attempt <= attempts; attempt++) {
+      for (let attempt = 1; attempt <= attempts + (authRetried ? 1 : 0); attempt++) {
         if (req.signal.aborted) {
           throw new ApiError(0, "Chamada cancelada pelo cliente. Nada foi enviado à API.", false, notSent);
         }
+        let token: string;
+        try {
+          token = await deps.auth.getToken();
+        } catch (error) {
+          if (error instanceof ApiError) {
+            // Falha no token: nada da operação foi enviado.
+            throw new ApiError(error.status, error.message, error.retryable, notSent, { cause: error });
+          }
+          throw new ApiError(0, "Não foi possível obter o token do Inter.", false, notSent, { cause: error });
+        }
+        Object.assign(headers, authHeaders(token));
         const started = now();
         // Escritas não recebem o cancelamento do cliente depois de enviadas: cancelar no meio deixaria
         // o resultado desconhecido. Só o timeout vale para elas.
@@ -308,6 +326,15 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         }
 
         deps.logger.info("chamada à API", { method: req.method, path: url.pathname, status: response.status, ms: now() - started, attempt });
+
+        if (response.status === 401 && !authRetried) {
+          // Token recusado (vencido ou revogado): descarta e tenta UMA vez com token novo.
+          // Vale também para escrita: 401 significa que a operação não foi processada.
+          await response.body?.cancel();
+          deps.auth.invalidate();
+          authRetried = true;
+          continue;
+        }
 
         if (response.ok) {
           try {

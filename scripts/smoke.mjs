@@ -15,13 +15,21 @@ const keyEnv = /API_KEY_ENV = "([A-Z0-9_]+)"/.exec(source)?.[1];
 const prefix = /SERVICE_NAME = "([a-z0-9_]+)"/.exec(source)?.[1];
 assert.ok(keyEnv && prefix, "não foi possível ler API_KEY_ENV/SERVICE_NAME de src/constants.ts");
 
+// Variáveis mínimas da integração do Inter. Os arquivos não existem: o servidor sobe mesmo assim
+// (credenciais são lidas sob demanda) e o smoke não chama a API.
+const INTER_SMOKE_ENV = {
+  INTER_CLIENT_ID: "00000000-0000-4000-8000-000000000000",
+  INTER_CERT_PATH: "/nonexistent/smoke/cert.crt",
+  INTER_KEY_PATH: "/nonexistent/smoke/key.key"
+};
+
 async function withServer(env, fn) {
   const client = new Client({ name: "smoke-test", version: "1.0.0" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
       args: ["dist/index.js"],
-      env: { ...getDefaultEnvironment(), [keyEnv]: "smoke-test-key-000000", ...env },
+      env: { ...getDefaultEnvironment(), [keyEnv]: "smoke-test-key-000000", ...INTER_SMOKE_ENV, ...env },
       stderr: "pipe"
     })
   );
@@ -66,7 +74,7 @@ if (pkg.dependencies?.express) {
   const token = randomBytes(32).toString("hex");
   const port = 20_000 + Math.floor(Math.random() * 40_000);
   const child = spawn(process.execPath, ["dist/index.js"], {
-    env: { ...getDefaultEnvironment(), [keyEnv]: "smoke-test-key-000000", TRANSPORT: "http", HTTP_PORT: String(port), MCP_HTTP_TOKEN: token },
+    env: { ...getDefaultEnvironment(), [keyEnv]: "smoke-test-key-000000", ...INTER_SMOKE_ENV, TRANSPORT: "http", HTTP_PORT: String(port), MCP_HTTP_TOKEN: token },
     stdio: ["ignore", "pipe", "pipe"]
   });
   try {

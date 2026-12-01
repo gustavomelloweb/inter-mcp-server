@@ -27,7 +27,7 @@ function demoApi(call: RecordedCall): Response {
     const all = Array.from({ length: 45 }, (_, i) => customer(i + 1));
     return json(200, { data: all.slice(offset, offset + limit), totalCount: all.length, hasMore: offset + limit < all.length });
   }
-  if (method === "GET" && path === "customers/cus_404") return json(404, { errors: [{ description: "Cliente não existe" }] });
+  if (method === "GET" && path === "customers/cus_404") return json(404, { title: "Cliente não existe" });
   if (method === "GET" && path === "customers/cus_bad") return json(200, { id: 1 });
   if (method === "GET" && path.startsWith("customers/")) return json(200, customer(7, { id: path.split("/")[1] }));
   if (method === "PUT" && path.startsWith("customers/")) {

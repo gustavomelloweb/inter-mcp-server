@@ -1,5 +1,7 @@
 import * as z from "zod/v4";
-import { API_KEY_ENV, validateApiKeyForEnv } from "./constants.js";
+import { homedir } from "node:os";
+import { isAbsolute, join, normalize } from "node:path";
+import { API_KEY_ENV, INTER_ENV, validateApiKeyForEnv } from "./constants.js";
 
 /** Erro de configuração. A mensagem nunca contém valores das variáveis, só nomes e regras. */
 export class ConfigError extends Error {
@@ -15,7 +17,32 @@ const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](
 const blankToUndefined = (value: unknown): unknown =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
 
+/** Caminho de arquivo/pasta local: absoluto ou começando com "~/" (o diretório de trabalho do cliente é imprevisível). */
+const localPath = z
+  .string({ error: "é obrigatório" })
+  .max(1024, { error: "caminho longo demais" })
+  // eslint-disable-next-line no-control-regex
+  .refine(value => !/[\u0000-\u001f]/.test(value), { error: "contém caracteres de controle" })
+  .refine(value => value.startsWith("~/") || isAbsolute(value), { error: "use um caminho absoluto (ou começando com ~/)" })
+  .transform(value => normalize(value.startsWith("~/") ? join(homedir(), value.slice(2)) : value));
+
 const ConfigSchema = z.object({
+  /** Client ID da integração do Inter (não é segredo, mas nunca é exibido por inteiro). */
+  clientId: z.preprocess(
+    blankToUndefined,
+    z
+      .string({ error: "é obrigatório" })
+      .regex(/^[A-Za-z0-9-]{8,100}$/, { error: "formato inválido (esperado o Client ID da integração, letras, números e hífens)" })
+  ),
+  certPath: z.preprocess(blankToUndefined, localPath),
+  keyPath: z.preprocess(blankToUndefined, localPath),
+  /** Conta corrente (só números com dígito, sem zeros à esquerda). Só quando a integração tem mais de uma conta. */
+  contaCorrente: z.preprocess(
+    blankToUndefined,
+    z.string().regex(/^[1-9][0-9]{0,19}$/, { error: "use só números com o dígito, sem zeros à esquerda" }).optional()
+  ),
+  /** Pasta onde os PDFs de boletos são salvos (controle C6). */
+  pdfDir: z.preprocess(blankToUndefined, localPath.optional()),
   apiKey: z.preprocess(
     blankToUndefined,
     z.string({ error: "é obrigatória" }).min(8, { error: "parece curta demais para uma chave válida" })
@@ -45,12 +72,17 @@ const ConfigSchema = z.object({
 
 type ParsedConfig = z.infer<typeof ConfigSchema>;
 export type ConfirmationMode = "elicitation" | "auto" | "token";
-export type Config = Omit<ParsedConfig, "confirmationMode"> & { confirmationMode: ConfirmationMode };
+export type Config = Omit<ParsedConfig, "confirmationMode" | "pdfDir"> & { confirmationMode: ConfirmationMode; pdfDir: string };
 export type WriteLevel = Config["writeLevel"];
 
 /** Nome da variável de ambiente de cada campo, para mensagens de erro úteis. */
 const ENV_NAMES: Record<keyof ParsedConfig, string> = {
   apiKey: API_KEY_ENV,
+  clientId: INTER_ENV.clientId,
+  certPath: INTER_ENV.certPath,
+  keyPath: INTER_ENV.keyPath,
+  contaCorrente: INTER_ENV.contaCorrente,
+  pdfDir: INTER_ENV.pdfDir,
   mcpEnv: "MCP_ENV",
   writeLevel: "WRITE_LEVEL",
   confirmationMode: "CONFIRMATION_MODE",
@@ -112,6 +144,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     ...data,
+    pdfDir: data.pdfDir ?? join(homedir(), "Downloads", "inter-boletos"),
     confirmationMode: data.confirmationMode ?? (data.mcpEnv === "production" ? "elicitation" : "auto")
   };
 }

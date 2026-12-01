@@ -8,6 +8,7 @@ import type { Config } from "./config.js";
 import { SERVER_NAME, SERVER_VERSION, SERVICE_DISPLAY_NAME } from "./constants.js";
 import type { ConfirmationService } from "./guards.js";
 import type { ApiClient } from "./http-client.js";
+import type { CredentialStore, TokenProvider } from "./inter-auth.js";
 import type { Logger } from "./logger.js";
 // @scaffold-demo: na Wave 1, troque pelo registro das tools reais (um arquivo por domínio em src/tools/).
 import { registerDemoTools } from "./tools/demo.js";
@@ -17,6 +18,8 @@ export interface ServerDeps {
   api: ApiClient;
   confirmations: ConfirmationService;
   logger: Logger;
+  /** Credenciais e token do Inter, para o diagnóstico (nunca expõe valores). */
+  inter: { credentials: CredentialStore; auth: TokenProvider };
 }
 
 export const SERVER_INSTRUCTIONS = [

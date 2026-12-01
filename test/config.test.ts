@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, loadConfig } from "../src/config.js";
-import { API_KEY_ENV } from "../src/constants.js";
-import { STRONG_TOKEN, TEST_KEY } from "./helpers.js";
+import { API_KEY_ENV, INTER_ENV } from "../src/constants.js";
+import { BASE_ENV, STRONG_TOKEN } from "./helpers.js";
 
 describe("loadConfig", () => {
   it("aplica padrões seguros: sandbox, só leitura, stdio, loopback", () => {
-    const config = loadConfig({ [API_KEY_ENV]: TEST_KEY });
+    const config = loadConfig({ ...BASE_ENV });
     expect(config).toMatchObject({
       mcpEnv: "sandbox",
       writeLevel: "none",
@@ -19,7 +19,7 @@ describe("loadConfig", () => {
   });
 
   it("trata strings vazias como ausentes", () => {
-    const config = loadConfig({ [API_KEY_ENV]: TEST_KEY, MCP_ENV: "", WRITE_LEVEL: "  " });
+    const config = loadConfig({ ...BASE_ENV, MCP_ENV: "", WRITE_LEVEL: "  " });
     expect(config.mcpEnv).toBe("sandbox");
     expect(config.writeLevel).toBe("none");
   });
@@ -30,7 +30,7 @@ describe("loadConfig", () => {
   });
 
   it("nunca ecoa valores das variáveis na mensagem de erro", () => {
-    const attempt = () => loadConfig({ [API_KEY_ENV]: "zz9", MCP_ENV: "prod-secret-value" });
+    const attempt = () => loadConfig({ ...BASE_ENV, [API_KEY_ENV]: "zz9", MCP_ENV: "prod-secret-value" });
     expect(attempt).toThrow(ConfigError);
     try {
       attempt();
@@ -43,21 +43,21 @@ describe("loadConfig", () => {
   });
 
   it("recusa WRITE_LEVEL desconhecido", () => {
-    expect(() => loadConfig({ [API_KEY_ENV]: TEST_KEY, WRITE_LEVEL: "all" })).toThrow("WRITE_LEVEL");
+    expect(() => loadConfig({ ...BASE_ENV, WRITE_LEVEL: "all" })).toThrow("WRITE_LEVEL");
   });
 
   it("produção só de forma explícita", () => {
-    expect(loadConfig({ [API_KEY_ENV]: TEST_KEY, MCP_ENV: "production" }).mcpEnv).toBe("production");
+    expect(loadConfig({ ...BASE_ENV, MCP_ENV: "production" }).mcpEnv).toBe("production");
   });
 
   it("recusa HTTP exposto na rede sem token e sem allowlist", () => {
-    const env = { [API_KEY_ENV]: TEST_KEY, TRANSPORT: "http", HTTP_HOST: "0.0.0.0" };
+    const env = { ...BASE_ENV, TRANSPORT: "http", HTTP_HOST: "0.0.0.0" };
     expect(() => loadConfig(env)).toThrow(/MCP_HTTP_TOKEN[\s\S]*HTTP_ALLOWED_HOSTS/);
   });
 
   it("aceita HTTP exposto com token forte e allowlist", () => {
     const config = loadConfig({
-      [API_KEY_ENV]: TEST_KEY,
+      ...BASE_ENV,
       TRANSPORT: "http",
       HTTP_HOST: "0.0.0.0",
       MCP_HTTP_TOKEN: STRONG_TOKEN,
@@ -67,36 +67,77 @@ describe("loadConfig", () => {
   });
 
   it("recusa token HTTP fraco", () => {
-    expect(() => loadConfig({ [API_KEY_ENV]: TEST_KEY, TRANSPORT: "http", MCP_HTTP_TOKEN: "curto" })).toThrow("MCP_HTTP_TOKEN");
+    expect(() => loadConfig({ ...BASE_ENV, TRANSPORT: "http", MCP_HTTP_TOKEN: "curto" })).toThrow("MCP_HTTP_TOKEN");
   });
 
   it("recusa HTTP_ALLOWED_HOSTS com esquema, porta ou caminho (nunca casaria com o Host)", () => {
     for (const value of ["https://mcp.exemplo.com.br", "mcp.exemplo.com.br:443", "mcp.exemplo.com.br/mcp"]) {
-      expect(() => loadConfig({ [API_KEY_ENV]: TEST_KEY, HTTP_ALLOWED_HOSTS: value }), value).toThrow("HTTP_ALLOWED_HOSTS");
+      expect(() => loadConfig({ ...BASE_ENV, HTTP_ALLOWED_HOSTS: value }), value).toThrow("HTTP_ALLOWED_HOSTS");
     }
-    expect(loadConfig({ [API_KEY_ENV]: TEST_KEY, HTTP_ALLOWED_HOSTS: "MCP.Exemplo.com.br" }).allowedHosts).toEqual(["mcp.exemplo.com.br"]);
+    expect(loadConfig({ ...BASE_ENV, HTTP_ALLOWED_HOSTS: "MCP.Exemplo.com.br" }).allowedHosts).toEqual(["mcp.exemplo.com.br"]);
   });
 
   it("modo de confirmação: elicitation em produção, auto em sandbox, explícito quando configurado", () => {
-    expect(loadConfig({ [API_KEY_ENV]: TEST_KEY }).confirmationMode).toBe("auto");
-    expect(loadConfig({ [API_KEY_ENV]: TEST_KEY, MCP_ENV: "production" }).confirmationMode).toBe("elicitation");
-    expect(loadConfig({ [API_KEY_ENV]: TEST_KEY, MCP_ENV: "production", CONFIRMATION_MODE: "token" }).confirmationMode).toBe("token");
-    expect(() => loadConfig({ [API_KEY_ENV]: TEST_KEY, CONFIRMATION_MODE: "nunca" })).toThrow("CONFIRMATION_MODE");
+    expect(loadConfig({ ...BASE_ENV }).confirmationMode).toBe("auto");
+    expect(loadConfig({ ...BASE_ENV, MCP_ENV: "production" }).confirmationMode).toBe("elicitation");
+    expect(loadConfig({ ...BASE_ENV, MCP_ENV: "production", CONFIRMATION_MODE: "token" }).confirmationMode).toBe("token");
+    expect(() => loadConfig({ ...BASE_ENV, CONFIRMATION_MODE: "nunca" })).toThrow("CONFIRMATION_MODE");
   });
 
   it("recusa HTTP em loopback sem token (proxy reverso ou processo local alcançariam o servidor)", () => {
-    expect(() => loadConfig({ [API_KEY_ENV]: TEST_KEY, TRANSPORT: "http" })).toThrow("MCP_HTTP_TOKEN");
+    expect(() => loadConfig({ ...BASE_ENV, TRANSPORT: "http" })).toThrow("MCP_HTTP_TOKEN");
     expect(() =>
-      loadConfig({ [API_KEY_ENV]: TEST_KEY, TRANSPORT: "http", HTTP_ALLOWED_HOSTS: "mcp.cliente.com.br" })
+      loadConfig({ ...BASE_ENV, TRANSPORT: "http", HTTP_ALLOWED_HOSTS: "mcp.cliente.com.br" })
     ).toThrow("MCP_HTTP_TOKEN");
   });
 
   it("recusa token HTTP longo porém previsível", () => {
-    expect(() => loadConfig({ [API_KEY_ENV]: TEST_KEY, TRANSPORT: "http", MCP_HTTP_TOKEN: "a".repeat(64) })).toThrow("fraco");
-    expect(() => loadConfig({ [API_KEY_ENV]: TEST_KEY, TRANSPORT: "http", MCP_HTTP_TOKEN: "ab".repeat(30) })).toThrow("fraco");
+    expect(() => loadConfig({ ...BASE_ENV, TRANSPORT: "http", MCP_HTTP_TOKEN: "a".repeat(64) })).toThrow("fraco");
+    expect(() => loadConfig({ ...BASE_ENV, TRANSPORT: "http", MCP_HTTP_TOKEN: "ab".repeat(30) })).toThrow("fraco");
   });
 
   it("aceita HTTP em loopback com token forte", () => {
-    expect(loadConfig({ [API_KEY_ENV]: TEST_KEY, TRANSPORT: "http", MCP_HTTP_TOKEN: STRONG_TOKEN }).transport).toBe("http");
+    expect(loadConfig({ ...BASE_ENV, TRANSPORT: "http", MCP_HTTP_TOKEN: STRONG_TOKEN }).transport).toBe("http");
+  });
+});
+
+describe("loadConfig: integração do Inter", () => {
+  it("exige Client ID, certificado e chave, nomeando as variáveis", () => {
+    for (const name of [INTER_ENV.clientId, INTER_ENV.certPath, INTER_ENV.keyPath]) {
+      const env = { ...BASE_ENV };
+      delete env[name];
+      expect(() => loadConfig(env), name).toThrow(name);
+    }
+  });
+
+  it("recusa caminho relativo (o diretório de trabalho do cliente é imprevisível)", () => {
+    expect(() => loadConfig({ ...BASE_ENV, [INTER_ENV.certPath]: "certs/inter.crt" })).toThrow(INTER_ENV.certPath);
+  });
+
+  it("expande ~/ para a pasta do usuário", () => {
+    const config = loadConfig({ ...BASE_ENV, [INTER_ENV.keyPath]: "~/inter/chave.key" });
+    expect(config.keyPath.startsWith("~")).toBe(false);
+    expect(config.keyPath.endsWith("/inter/chave.key")).toBe(true);
+  });
+
+  it("conta corrente: só números com dígito, sem zero à esquerda", () => {
+    expect(loadConfig({ ...BASE_ENV, [INTER_ENV.contaCorrente]: "12345678" }).contaCorrente).toBe("12345678");
+    for (const bad of ["0123", "12-3", "abc"]) {
+      expect(() => loadConfig({ ...BASE_ENV, [INTER_ENV.contaCorrente]: bad }), bad).toThrow(INTER_ENV.contaCorrente);
+    }
+  });
+
+  it("pasta de PDFs tem padrão em Downloads/inter-boletos", () => {
+    expect(loadConfig(BASE_ENV).pdfDir.endsWith("/Downloads/inter-boletos")).toBe(true);
+  });
+
+  it("Client ID com formato estranho é recusado sem ecoar o valor", () => {
+    try {
+      loadConfig({ ...BASE_ENV, [INTER_ENV.clientId]: "id com espaço e $segredo" });
+      expect.unreachable();
+    } catch (error) {
+      expect((error as Error).message).toContain(INTER_ENV.clientId);
+      expect((error as Error).message).not.toContain("segredo");
+    }
   });
 });

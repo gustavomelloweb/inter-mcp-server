@@ -5,15 +5,16 @@
  */
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { ConfigError, loadConfig } from "./config.js";
-import { API_BASE_URLS, RETRY_POLICY, SERVER_NAME } from "./constants.js";
+import { API_BASE_URLS, READ_SCOPES, RETRY_POLICY, SERVER_NAME } from "./constants.js";
 import { createConfirmationService } from "./guards.js";
 import { createApiClient } from "./http-client.js";
+import { CredentialError, createCredentialStore, createMtlsFetch, createTokenProvider } from "./inter-auth.js";
 import { createLogger } from "./logger.js";
 import { createServerFactory } from "./server.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const logger = createLogger(config.logLevel, [config.apiKey, config.httpToken]);
+  const logger = createLogger(config.logLevel, [config.apiKey, config.clientId, config.httpToken]);
 
   if (config.mcpEnv === "production") {
     logger.warn("ATENÇÃO: conectado ao ambiente de PRODUÇÃO", { writeLevel: config.writeLevel });
@@ -34,10 +35,20 @@ async function main(): Promise<void> {
     }
   }
 
-  const api = createApiClient({ config, logger });
+  // Credenciais lidas sob demanda: um problema no certificado não impede o servidor de subir,
+  // para que inter_verificar_configuracao explique o que corrigir. Aqui só avisamos cedo no log.
+  const credentials = createCredentialStore({ certPath: config.certPath, keyPath: config.keyPath });
+  try {
+    for (const warning of credentials.get().info.warnings) logger.warn(warning);
+  } catch (error) {
+    logger.warn(error instanceof CredentialError ? error.message : "Certificado do Inter não pôde ser carregado.");
+  }
+  const mtlsFetch = createMtlsFetch(credentials);
+  const auth = createTokenProvider({ config, scopes: READ_SCOPES, fetch: mtlsFetch, logger });
+  const api = createApiClient({ config, logger, auth, fetch: mtlsFetch });
   const scope = `${config.mcpEnv}|${new URL(API_BASE_URLS[config.mcpEnv]).origin}`;
   const confirmations = createConfirmationService({ scope });
-  const factory = createServerFactory({ config, api, confirmations, logger });
+  const factory = createServerFactory({ config, api, confirmations, logger, inter: { credentials, auth } });
 
   if (config.transport === "http") {
     const { startHttpServer } = await import("./http.js");
