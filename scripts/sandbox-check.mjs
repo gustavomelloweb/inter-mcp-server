@@ -13,17 +13,21 @@ if ((process.env.MCP_ENV ?? "sandbox") !== "sandbox") {
 const calls = JSON.parse(process.argv[2] ?? "[]");
 const max = Number(process.argv[3] ?? 900);
 const env = { ...getDefaultEnvironment() };
-for (const [key, value] of Object.entries(process.env)) if (key.startsWith("INTER_") || key === "MCP_ENV") env[key] = value;
+for (const [key, value] of Object.entries(process.env)) if (key.startsWith("INTER_") || ["MCP_ENV", "WRITE_LEVEL", "CONFIRMATION_MODE"].includes(key)) env[key] = value;
 
 const client = new Client({ name: "sandbox-check", version: "1.0.0" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: ["dist/index.js"], env, stderr: "ignore" }));
 try {
   const { tools } = await client.listTools();
   console.error(`tools: ${tools.map(tool => tool.name).join(", ")}`);
-  for (const [name, args] of calls) {
+  // "{{token}}" num argumento é trocado pelo confirmation_token da última prévia (fluxo de 2 passos no mesmo processo).
+  let lastToken = "";
+  for (const [name, rawArgs] of calls) {
+    const args = JSON.parse(JSON.stringify(rawArgs).replaceAll("{{token}}", lastToken));
     const started = Date.now();
     const result = await client.callTool({ name, arguments: args });
     const text = (result.content ?? []).map(item => item.text ?? "").join("\n");
+    lastToken = /confirmation_token="([^"]+)"/.exec(text)?.[1] ?? lastToken;
     console.error(`\n=== ${name} ${JSON.stringify(args)} -> ${result.isError ? "ERRO" : "ok"} (${Date.now() - started} ms)\n${text.slice(0, max)}${text.length > max ? "\n[...]" : ""}`);
   }
 } finally {
