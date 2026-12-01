@@ -136,3 +136,16 @@ Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar c
 - **B-1 (401 no POST reenvia uma vez com token novo)**: mantido como decisão. 401 é recusa de autenticação antes do processamento; o cancelamento é idempotente no Inter (a pré-checagem e o próprio Inter recusam cobrança já cancelada).
 - **B-2, B-3, B-4**: corrigidos (mensagem com os escopos pedidos; recusa se o Inter devolver outra cobrança; 202 pendente registrado para avisar na próxima prévia).
 - **B-5**: o log de "cancelamento solicitado" passou a incluir o código da cobrança (UUID, não é dado pessoal).
+
+---
+
+# Delta v0.3.0 — emitir e alterar cobrança
+
+| # | Ameaça | Controle |
+|---|--------|----------|
+| C17 | Emissão em massa ou de valor alto induzida por texto de terceiros (extrato, nome de pagador, e-mail lido por outro MCP) | Confirmação humana a cada emissão (elicitation; token só no sandbox); teto de valor por cobrança (`INTER_VALOR_MAXIMO`, padrão R$ 5.000,00); uma cobrança por chamada, sem lote |
+| C18 | Emissão duplicada depois de resposta incerta (timeout/5xx) | Nunca repetir automaticamente; após resultado incerto, procurar pelo `seuNumero` antes de responder; prévia avisa se o `seuNumero` já existe |
+| C19 | Dados do pagador errados (CPF/CNPJ inválido, nome trocado) | Validação de dígito verificador de CPF/CNPJ, UF, CEP; prévia com todos os dados do pagador (CPF/CNPJ completo só na prévia de emissão, porque o usuário precisa conferir) |
+| C20 | Alteração de valor/vencimento de boleto que já foi pago ou cancelado | Pré-checagem: só A_RECEBER ou ATRASADO; prévia com antes → depois |
+| C21 | Texto livre na mensagem do boleto vira canal de phishing para o pagador (link, chave Pix de terceiros) | Mensagem só com letras, números e pontuação básica; recusa URLs, e-mails e sequências que pareçam chave Pix/telefone; até 5 linhas de 78 |
+| C22 | Dados pessoais do pagador em logs | Logs só com seuNumero e código; nunca CPF, nome, endereço |

@@ -255,3 +255,26 @@ São 8 tools, dentro da faixa de 5 a 12.
   - "Cancelamento solicitado (HTTP 202)" + nova consulta. Se ainda não constar CANCELADO, explica que o processamento é assíncrono e orienta conferir com `inter_consultar_cobranca`.
   - Resultado incerto (5xx, timeout): "pode ou não ter sido aplicado", com orientação de consultar a situação antes de repetir.
 - **Risco:** R3. Destrutiva e irreversível: o boleto cancelado não volta.
+
+---
+
+# Delta v0.3.0 — emitir e alterar cobrança (lido em 01/12/2026)
+
+Fonte oficial: developers.inter.co/references/cobranca-bolepix (página renderizada só por JavaScript; não deu para ler os campos pelo WebFetch). Evidência usada: o módulo Perfex da Velosite, que emite e altera boletos v3 no sandbox e em produção (Inter_regras.php, Inter_api.php, testes e2e "Sandbox_real"), e o teste real da v0.2 (fixture MCPTEST2).
+
+## Emitir — `POST /cobranca/v3/cobrancas` (escopo `boleto-cobranca.write`)
+- Obrigatórios: `seuNumero` (até 15), `valorNominal` (número, mín. R$ 2,50), `dataVencimento` (AAAA-MM-DD, hoje ou futura), `numDiasAgenda` (0–60, dias após o vencimento em que ainda pode ser pago), `pagador` { `cpfCnpj`, `tipoPessoa` FISICA|JURIDICA, `nome`, `endereco`, `cidade`, `uf`, `cep` }.
+- `bairro` e `email`: na prática exigidos no sandbox (sem eles a emissão devolveu HTTP 500 em 01/12/2026). Opcionais: `numero`, `complemento`, `ddd`, `telefone`.
+- `multa`: { `codigo`: PERCENTUAL, `taxa` } ou { VALORFIXO, `valor` }. Sem multa: objeto ausente (NAOTEMMULTA é recusado).
+- `mora`: { `codigo`: TAXAMENSAL, `taxa` } ou { VALORDIA, `valor` }. Sem juros: objeto ausente (ISENTO é recusado).
+- `mensagem`: { `linha1`..`linha5` }, até 78 caracteres cada.
+- Resposta: 200 com `{ codigoSolicitacao }`; a cobrança passa por EM_PROCESSAMENTO antes de A_RECEBER (segundos a minutos).
+- Idempotência do Inter: chave seuNumero + valorNominal + dataVencimento + cpfCnpj por 30 minutos.
+- 429 depois de cerca de 10 emissões por minuto (observado no Perfex).
+
+## Alterar — `PATCH /cobranca/v3/cobrancas/{codigoSolicitacao}`
+- Usado pelo Perfex só para `dataVencimento` e `valorNominal`; só cobranças em aberto (A_RECEBER, ATRASADO).
+- Resposta assíncrona: a alteração pode levar até 30 minutos para aparecer na consulta.
+
+## Achado sobre o cancelamento (v0.2)
+O Perfex envia `motivoCancelamento` como código (`ACERTOS`, `APEDIDODOCLIENTE`, `PAGODIRETOAOCLIENTE`, `SUBSTITUICAO`), testado no sandbox real. A v0.2 envia texto ("Pago por outro meio: dinheiro"), também aceito no sandbox (MCPTEST2 cancelado). Em produção só o código foi exercitado (pelo Perfex). Proposta: a v0.3 passa a enviar o código do Inter, mantendo a forma de pagamento só no retorno ao usuário.
