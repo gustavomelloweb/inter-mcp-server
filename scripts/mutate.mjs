@@ -65,6 +65,12 @@ const MUTATIONS = [
   ["cobranças: nome do pagador em Markdown seguro", "src/tools/cobrancas.ts", "${markdownSafe(c.pagador.nome || \"pagador sem nome\")}", "${c.pagador.nome || \"pagador sem nome\"}"],
   ["cobranças: código UUID na entrada", "src/tools/shared.ts", ".regex(UUID_REGEX, { error: \"o código da cobrança é um UUID", ".regex(/./, { error: \"o código da cobrança é um UUID"],
   ["cobranças: Pix copia e cola só ASCII imprimível", "src/tools/cobrancas.ts", "pixCopiaECola: z.string().regex(/^[\\x20-\\x7E]{1,600}$/).nullish()", "pixCopiaECola: z.string().nullish()"],
+  ["PDF: nunca sobrescreve (O_EXCL)", "src/tools/arquivos.ts", "fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL |", "fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC |"],
+  ["PDF: assinatura %PDF", "src/tools/arquivos.ts", "|| bytes.subarray(0, 5).toString(\"latin1\") !== \"%PDF-\"", ""],
+  ["PDF: pasta link simbólico recusada", "src/tools/arquivos.ts", "if (info.isSymbolicLink() || !info.isDirectory()) {", "if (false) {"],
+  ["PDF: nome de arquivo filtrado", "src/tools/arquivos.ts", "codigo.replace(/[^A-Za-z0-9-]/g, \"\")", "codigo"],
+  ["webhook: URL sem credenciais e query", "src/tools/arquivos.ts", "`${url.protocol}//${url.host}${path}`", "raw"],
+  ["webhook: janela de 7 dias", "src/tools/arquivos.ts", "if (end - start > 7 * 24 * 60 * 60 * 1000)", "if (false)"],
   ["Inter: caminho absoluto obrigatório", "src/config.ts", ".refine(value => value.startsWith(\"~/\") || isAbsolute(value),", ".refine(() => true,"],
   ["segmento de caminho seguro", "src/http-client.ts", "|| isUnsafeSegment(value)", ""],
   [
