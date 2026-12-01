@@ -439,3 +439,11 @@ describe("Inter: token, conta corrente e formato de erro", () => {
     expect(error.message).not.toContain("![x](");
   });
 });
+
+describe("negociação de conteúdo", () => {
+  it("aceita application/problem+json (senão o Inter responde 406 e esconde o erro)", async () => {
+    const { api, calls } = client(() => json(200, {}));
+    await api.request({ method: "GET", path: "banking/v2/saldo", signal: AbortSignal.timeout(5000) });
+    expect(calls[0]?.headers.accept).toContain("application/problem+json");
+  });
+});

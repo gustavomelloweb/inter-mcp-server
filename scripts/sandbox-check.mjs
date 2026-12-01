@@ -28,7 +28,7 @@ try {
     const result = await client.callTool({ name, arguments: args });
     const text = (result.content ?? []).map(item => item.text ?? "").join("\n");
     lastToken = /confirmation_token="([^"]+)"/.exec(text)?.[1] ?? lastToken;
-    console.error(`\n=== ${name} ${JSON.stringify(args)} -> ${result.isError ? "ERRO" : "ok"} (${Date.now() - started} ms)\n${text.slice(0, max)}${text.length > max ? "\n[...]" : ""}`);
+    console.error(`\n=== ${name} ${JSON.stringify(rawArgs)} -> ${result.isError ? "ERRO" : "ok"} (${Date.now() - started} ms)\n${text.replace(/confirmation_token="[^"]+"/g, 'confirmation_token="<omitido>"').slice(0, max)}${text.length > max ? "\n[...]" : ""}`);
   }
 } finally {
   await client.close();

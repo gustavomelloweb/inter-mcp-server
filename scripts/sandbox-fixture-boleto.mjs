@@ -35,6 +35,8 @@ const result = await api.request({
       nome: "Pagador Ficticio MCP Teste",
       endereco: "Rua Teste",
       numero: "1",
+      bairro: "Centro",
+      email: "teste@example.com",
       cidade: "Bauru",
       uf: "SP",
       cep: "17010000"

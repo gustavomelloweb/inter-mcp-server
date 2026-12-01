@@ -267,7 +267,8 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       const isRead = IDEMPOTENT.has(req.method);
       const attempts = isRead ? Math.max(1, RETRY_POLICY.maxAttempts) : 1;
       const headers: Record<string, string> = {
-        Accept: "application/json",
+        // O Inter devolve erros como application/problem+json; sem aceitá-lo, ele responde 406 e esconde o erro real.
+        Accept: "application/json, application/problem+json",
         "User-Agent": `${SERVER_NAME}/${SERVER_VERSION}`
       };
       if (deps.config.contaCorrente) headers[CONTA_CORRENTE_HEADER] = deps.config.contaCorrente;
