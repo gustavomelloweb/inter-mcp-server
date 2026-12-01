@@ -2,6 +2,11 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versionamento: [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.4] - 2026-12-01
+
+### Changed
+- Pacote .mcpb com ícone (fornecido pelo usuário) e aviso de integração não oficial na descrição. Sem mudança de código.
+
 ## [0.3.3] - 2026-12-01
 
 ### Fixed
