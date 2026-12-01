@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "inter-mcp-server",
   "display_name": "MCP Inter (Banco Inter PJ)",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Consulta saldo, extrato e cobranças (boleto + Pix) da conta PJ do Banco Inter; emite, altera, cancela e dá baixa com confirmação humana.",
   "long_description": "Servidor MCP da Velosite para a API oficial do Banco Inter (mTLS + OAuth). Diagnóstico da configuração, saldo, extrato, listar/consultar/resumir cobranças, PDF do boleto e diagnóstico do webhook. Com 'Nível de escrita' = high, emite cobranças (até o teto de valor), altera vencimento/valor, cancela boletos e dá baixa em cobranças pagas por outro meio, sempre com confirmação humana. Por padrão, só leitura.",
   "author": {

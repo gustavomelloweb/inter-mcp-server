@@ -141,3 +141,24 @@ describe("loadConfig: integração do Inter", () => {
     }
   });
 });
+
+describe("campos não preenchidos no instalador (.mcpb)", () => {
+  it("marcador ${user_config.x} em campo opcional vale como vazio (padrões aplicados)", () => {
+    const config = loadConfig({
+      ...BASE_ENV,
+      INTER_CONTA_CORRENTE: "${user_config.conta_corrente}",
+      INTER_PDF_DIR: "${user_config.pdf_dir}",
+      INTER_VALOR_MAXIMO: "${user_config.valor_maximo}",
+      WRITE_LEVEL: "${user_config.write_level}",
+      MCP_ENV: "${user_config.mcp_env}"
+    });
+    expect(config.contaCorrente).toBeUndefined();
+    expect(config.valorMaximo).toBe(5000);
+    expect(config.writeLevel).toBe("none");
+    expect(config.mcpEnv).toBe("sandbox");
+  });
+
+  it("marcador em campo obrigatório continua sendo erro", () => {
+    expect(() => loadConfig({ ...BASE_ENV, INTER_CLIENT_SECRET: "${user_config.client_secret}" })).toThrow(/INTER_CLIENT_SECRET/);
+  });
+});

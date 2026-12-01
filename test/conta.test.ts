@@ -197,3 +197,36 @@ describe("inter_verificar_configuracao (controles C2, C3, C4)", () => {
     expect(text).toContain("vence em 5");
   });
 });
+
+describe("diagnóstico com a escrita ligada", () => {
+  it("testa o token de escrita e informa a permissão", async () => {
+    const h = await connect(() => json(200, []), { WRITE_LEVEL: "high" });
+    try {
+      const text = textOf(await h.client.callTool({ name: "inter_verificar_configuracao", arguments: {} }));
+      expect(text).toMatch(/Escrita no Inter: permissão concedida/);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("token de escrita recusado vira problema com a orientação de marcar a permissão", async () => {
+    const writeAuth = { ...fakeAuth(), getToken: () => Promise.reject(new ApiError(403, "O Inter recusou as credenciais (HTTP 403).", false, "read")) };
+    const h = await connect(() => json(200, []), { WRITE_LEVEL: "high" }, { writeAuth });
+    try {
+      const text = textOf(await h.client.callTool({ name: "inter_verificar_configuracao", arguments: {} }));
+      expect(text).toMatch(/com problema/);
+      expect(text).toMatch(/Emitir e cancelar cobranças/);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("sem escrita ligada, não testa nem mostra a linha de escrita", async () => {
+    const h = await connect(() => json(200, []));
+    try {
+      expect(textOf(await h.client.callTool({ name: "inter_verificar_configuracao", arguments: {} }))).not.toMatch(/Escrita no Inter/);
+    } finally {
+      await h.close();
+    }
+  });
+});

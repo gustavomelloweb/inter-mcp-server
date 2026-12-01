@@ -162,3 +162,15 @@ Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar c
 
 - **0.3.1**: N1, N2 e N3 corrigidos (linhas da mensagem checadas juntas + "dominio. com"; janela de vencimento de hoje−60 a hoje+365 em duas fatias; página cheia = incompleta; taxas arredondadas).
 - **Rodada 3 (0.3.1): APROVADO** (fingerprint 7fae920e…c9b5). Usabilidade para depois: U1 "Obrigado." + "Com carinho" juntos é recusado (falso positivo da regra de domínio na junção); U2 data completa (8 dígitos) na mensagem é recusada (use "10/12").
+
+## Revisão interna da v0.3.1 (01/12/2026) → 0.3.2
+| # | Achado | Tratamento |
+|---|--------|------------|
+| R1 (média) | Campos do pagador aceitavam texto de golpe (link, e-mail, telefone), impressos no boleto | `isSafePagadorTexto` em nome, endereço, número, complemento, bairro e cidade |
+| R2 (média) | Duas confirmações simultâneas geravam 2 POSTs de emissão | Trava em andamento + memória de 30 min por seu_numero (liberada em recusa clara); trava em alterar e cancelar |
+| R3 (média) | Marcador `${user_config.x}` de campo opcional não preenchido derrubava a configuração | Tratado como vazio; instalação real no Claude Desktop ainda não testada (pendente do usuário) |
+| R4 (baixa) | `dist/tools/demo.js` (resto do template, nunca carregado) nos pacotes v0.1–v0.3.1 | `npm run build` limpa `dist` |
+| R5 (baixa) | Diagnóstico não testava o token de escrita | Testa com WRITE_LEVEL=high e orienta marcar a permissão |
+| R6 (baixa, não tratado) | Sem limite diário de quantidade/valor emitido | Aguardando o usuário definir os limites |
+| R7 (baixa) | Queda grande de valor sem destaque | Linha "ATENÇÃO" na prévia quando cai mais de 50% |
+| R8 (baixa, aceito) | Aviso de operação incerta some ao reiniciar o processo | A checagem no Inter continua valendo |

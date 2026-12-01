@@ -24,7 +24,7 @@ export interface ServerDeps {
   confirmations: ConfirmationService;
   logger: Logger;
   /** Credenciais e token do Inter, para o diagnóstico (nunca expõe valores). */
-  inter: { credentials: CredentialStore; auth: TokenProvider };
+  inter: { credentials: CredentialStore; auth: TokenProvider; writeAuth?: TokenProvider | undefined };
 }
 
 export const SERVER_INSTRUCTIONS = [

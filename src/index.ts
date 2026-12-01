@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   const apiWrite = writeAuth ? createApiClient({ config, logger, auth: writeAuth, fetch: mtlsFetch }) : undefined;
   const scope = `${config.mcpEnv}|${new URL(API_BASE_URLS[config.mcpEnv]).origin}`;
   const confirmations = createConfirmationService({ scope });
-  const factory = createServerFactory({ config, api, apiWrite, confirmations, logger, inter: { credentials, auth } });
+  const factory = createServerFactory({ config, api, apiWrite, confirmations, logger, inter: { credentials, auth, writeAuth } });
 
   if (config.transport === "http") {
     const { startHttpServer } = await import("./http.js");

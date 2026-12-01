@@ -14,8 +14,12 @@ export class ConfigError extends Error {
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
+/**
+ * Vazio vira "não informado". Vale também para o marcador que o instalador (.mcpb) deixa quando um campo
+ * opcional não é preenchido, ex.: "${user_config.conta_corrente}".
+ */
 const blankToUndefined = (value: unknown): unknown =>
-  typeof value === "string" && value.trim() === "" ? undefined : value;
+  typeof value === "string" && (value.trim() === "" || /^\$\{user_config\.[A-Za-z0-9_]+\}$/.test(value.trim())) ? undefined : value;
 
 /** Caminho de arquivo/pasta local: absoluto ou começando com "~/" (o diretório de trabalho do cliente é imprevisível). */
 const localPath = z

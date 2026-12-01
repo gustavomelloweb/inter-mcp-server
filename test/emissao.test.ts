@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isSafeMensagem } from "../src/tools/emissao.js";
+import { isSafeMensagem, isSafePagadorTexto } from "../src/tools/emissao.js";
 import { isValidCpfCnpj, today } from "../src/tools/shared.js";
 import { type Harness, type RecordedCall, TEST_TOKEN, WRITE_TOKEN, connect, json, textOf } from "./helpers.js";
 
@@ -102,6 +102,17 @@ describe("mensagem do boleto (C21, casos da auditoria M2)", () => {
   );
 });
 
+describe("campos de texto do pagador (impressos no boleto)", () => {
+  it.each(["PAGUE VIA PIX 11999998888", "Novo pix: fraude@x.com", "www.golpe.com", "Acesse golpe.com", "golpe. com", "https://x", "zap 11 99999 8888", "chave 3f2a9c1e-7b4d"])(
+    "recusa %s",
+    text => expect(isSafePagadorTexto(text)).toBe(false)
+  );
+  it.each(["Maria da Silva", "Sr. João Souza", "EF Tecnologia e Consultoria Ltda.", "Rod. BR-153, km 120", "Av. Nações Unidas", "Apto 1204 Bloco B", "S/N", "D'Ávila & Cia"])(
+    "aceita %s",
+    text => expect(isSafePagadorTexto(text)).toBe(true)
+  );
+});
+
 describe("registro", () => {
   it("só com WRITE_LEVEL=high (nem standard, nem com cliente de escrita forçado)", async () => {
     for (const [level, force] of [["none", false], ["standard", false], ["standard", true]] as const) {
@@ -127,6 +138,9 @@ describe("emitir: entrada", () => {
     ["CEP curto", { pagador: { ...pagador, cep: "1701" } }],
     ["sem bairro", { pagador: { ...pagador, bairro: undefined } }],
     ["campo extra no pagador", { pagador: { ...pagador, chave_pix: "x" } }],
+    ["golpe no nome do pagador", { pagador: { ...pagador, nome: "PAGUE VIA PIX 11999998888 golpe.com" } }],
+    ["golpe no endereço", { pagador: { ...pagador, endereco: "Novo pix: fraude@x.com www.golpe.com" } }],
+    ["telefone no complemento", { pagador: { ...pagador, complemento: "zap 11999998888" } }],
     ["valor abaixo do mínimo", { valor: 2 }],
     ["três casas decimais", { valor: 10.005 }],
     ["seu número longo", { seu_numero: "1234567890123456" }],
@@ -311,6 +325,49 @@ describe("emitir: confirmação e execução", () => {
     expect((body.pagador as Record<string, unknown>).tipoPessoa).toBe("JURIDICA");
   });
 
+  it("duas confirmações ao mesmo tempo: só um POST sai", async () => {
+    let posts = 0;
+    harness = await connect(async call => {
+      if (call.method === "POST") {
+        posts++;
+        await new Promise(resolve => setTimeout(resolve, 40));
+        return json(200, { codigoSolicitacao: NOVO });
+      }
+      return fakeInter()(call);
+    }, HIGH);
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const t2 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const h = harness;
+    const results = await Promise.all([t1, t2].map(t => h.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t } })));
+    expect(posts).toBe(1);
+    expect(results.filter(r => r.isError)).toHaveLength(1);
+    expect(textOf(results.find(r => r.isError))).toMatch(/Nada foi enviado/);
+  });
+
+  it("segunda confirmação logo depois da primeira (lista do Inter ainda vazia): recusada sem POST", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    const t2 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t1 } });
+    const second = await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t2 } });
+    expect(second.isError).toBe(true);
+    expect(textOf(second)).toMatch(/há poucos minutos/);
+    expect(writes(harness)).toHaveLength(1);
+  });
+
+  it("recusa clara do Inter (400) libera o seu número para corrigir e tentar de novo", async () => {
+    let first = true;
+    harness = await connect(
+      fakeInter({ post: () => (first ? ((first = false), json(400, { title: "Dados inválidos" })) : json(200, { codigoSolicitacao: NOVO })) }),
+      HIGH
+    );
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    expect((await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t1 } })).isError).toBe(true);
+    const t2 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    expect((await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t2 } })).isError).toBeFalsy();
+    expect(writes(harness)).toHaveLength(2);
+  });
+
   it("valor alterado depois da prévia: token recusado", async () => {
     harness = await connect(fakeInter(), HIGH);
     const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
@@ -417,6 +474,32 @@ describe("alterar", () => {
     expect(patch?.headers.authorization).toBe(`Bearer ${WRITE_TOKEN}`);
     // A próxima prévia avisa que já há alteração em andamento.
     expect(textOf(await harness.client.callTool({ name: ALTERAR, arguments: alterar({ novo_vencimento: addDays(today(), 25) }) }))).toContain("ATENÇÃO");
+  });
+
+  it("queda de mais da metade do valor: prévia destaca", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const text = textOf(await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA, novo_valor: 10 } }));
+    expect(text).toMatch(/ATENÇÃO.*cai 93%/);
+    const leve = textOf(await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA, novo_valor: 120 } }));
+    expect(leve).not.toMatch(/o valor cai/);
+  });
+
+  it("duas confirmações de alteração ao mesmo tempo: só um PATCH", async () => {
+    let patches = 0;
+    harness = await connect(async call => {
+      if (call.method === "PATCH") {
+        patches++;
+        await new Promise(resolve => setTimeout(resolve, 40));
+        return json(200, {});
+      }
+      return fakeInter()(call);
+    }, HIGH);
+    const a = alterar();
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: ALTERAR, arguments: a })));
+    const t2 = tokenFrom(textOf(await harness.client.callTool({ name: ALTERAR, arguments: a })));
+    const h = harness;
+    await Promise.all([t1, t2].map(t => h.client.callTool({ name: ALTERAR, arguments: { ...a, confirmation_token: t } })));
+    expect(patches).toBe(1);
   });
 
   it("nada muda: recusa", async () => {

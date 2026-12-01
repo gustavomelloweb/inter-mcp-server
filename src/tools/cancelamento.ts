@@ -55,6 +55,9 @@ export function motivoLegivel(motivo: keyof typeof MOTIVOS, forma?: keyof typeof
 export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): void {
   const { api, apiWrite, config, confirmations, logger } = deps;
   if (!isRiskAllowed("R3", config.writeLevel) || !apiWrite) return;
+  const write = apiWrite;
+  /** Cancelamentos em curso neste processo: duas confirmações simultâneas da mesma cobrança não saem as duas. */
+  const emAndamento = new Set<string>();
 
   async function consultar(codigo: string, signal: AbortSignal) {
     const raw = await api.request({ method: "GET", path: apiPath("cobranca", "v3", "cobrancas", codigo), signal });
@@ -144,8 +147,22 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
           ]
         },
         execute: async () => {
+          const chave = codigo.toLowerCase();
+          if (emAndamento.has(chave)) {
+            throw new ApiError(0, "Nada foi enviado: já existe um cancelamento em andamento para esta cobrança. Aguarde o resultado dele.", false, "not_applied");
+          }
+          emAndamento.add(chave);
           try {
-            await apiWrite.request({
+            return await cancelarAgora();
+          } finally {
+            emAndamento.delete(chave);
+          }
+        }
+      });
+
+      async function cancelarAgora() {
+          try {
+            await write.request({
               method: "POST",
               path: apiPath("cobranca", "v3", "cobrancas", codigo, "cancelar"),
               body: { motivoCancelamento: motivo },
@@ -185,8 +202,7 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
               .filter(Boolean)
               .join("\n")
           );
-        }
-      });
+      }
     }
   );
 }

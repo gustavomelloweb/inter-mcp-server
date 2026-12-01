@@ -133,8 +133,20 @@ export function registerContaTools(server: McpServer, deps: ServerDeps): void {
           problemas.push(error instanceof ApiError ? error.message : "O Inter não emitiu o token.");
         }
       }
+      // Com a escrita ligada, testa também o token de escrita: sem a permissão, o usuário descobre aqui e não na hora de emitir.
+      if (problemas.length === 0 && result.token === "aceito pelo Inter" && inter.writeAuth) {
+        try {
+          await inter.writeAuth.getToken();
+          result.escrita = "permissão concedida (emitir, alterar e cancelar cobranças)";
+        } catch (error) {
+          result.escrita = "recusada";
+          problemas.push(
+            `Escrita ligada (WRITE_LEVEL=high), mas o Inter não liberou o token de escrita: marque "Emitir e cancelar cobranças" na integração. ${error instanceof ApiError ? error.message : ""}`.trim()
+          );
+        }
+      }
       result.observacao =
-        "O Inter informa só os escopos pedidos pelo MCP (leitura). Confira no Internet Banking se a integração não tem permissões de pagamento, Pix ou TED.";
+        "O Inter informa só os escopos que o MCP pede (leitura de extrato e cobranças e, com a escrita ligada, emitir/cancelar cobranças). Confira no Internet Banking se a integração não tem permissões de pagamento, Pix ou TED.";
       result.pronto = problemas.length === 0;
       result.problemas = problemas;
       result.avisos = avisos;
@@ -149,6 +161,7 @@ export function registerContaTools(server: McpServer, deps: ServerDeps): void {
         `- Token: ${typeof result.token === "string" ? result.token : "não testado"}`,
         ...(Array.isArray(result.escoposConcedidos) ? [`- Escopos concedidos: ${(result.escoposConcedidos as string[]).join(", ") || "não informados"}`] : []),
         `- Nível de escrita: ${config.writeLevel === "none" ? "somente leitura" : config.writeLevel}`,
+        ...(typeof result.escrita === "string" ? [`- Escrita no Inter: ${result.escrita}`] : []),
         `- Pasta dos PDFs: ${basename(config.pdfDir)}`
       ];
       if (problemas.length > 0) lines.push("", "## Problemas", ...problemas.map(p => `- ${p}`));

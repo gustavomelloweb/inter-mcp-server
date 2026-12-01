@@ -55,19 +55,38 @@ const linhaMensagem = safeTextInput(1, 78).refine(isSafeMensagem, {
   error: "só texto simples: sem links, domínios, e-mails, chaves Pix, telefones, números longos ou pedidos de pagamento por outro canal"
 });
 
+/**
+ * Campos de texto do pagador também são impressos no boleto: sem links, e-mails nem números longos
+ * (telefone, chave Pix). O número do imóvel, o CEP e o telefone têm campos próprios.
+ */
+const PAGADOR_LINK = /@|https?:|www\./i;
+// Domínio colado ("golpe.com") ou com espaço ("golpe. com"); com espaço, só terminações que não são
+// abreviações comuns em endereços e razões sociais ("Rod. BR", "Av. Me...").
+const PAGADOR_DOMINIO = /[A-Za-zÀ-ÿ0-9]\.(?:(com|br|net|org|io|app|site|xyz|me|co|ly|link|info|online|store|shop|pay)|\s+(com|net|org|app|site|xyz|link|info|online|store|shop))\b/i;
+const PAGADOR_HEX = /[0-9a-f]{4,}-[0-9a-f]{4,}/i;
+const PAGADOR_MAX_DIGITOS = 7;
+
+export function isSafePagadorTexto(texto: string): boolean {
+  if (PAGADOR_LINK.test(texto) || PAGADOR_DOMINIO.test(texto) || PAGADOR_HEX.test(texto)) return false;
+  return texto.replace(/\D/g, "").length <= PAGADOR_MAX_DIGITOS;
+}
+
+const textoPagador = (min: number, max: number) =>
+  safeTextInput(min, max).refine(isSafePagadorTexto, { error: "sem links, e-mails, telefones, chaves ou números longos neste campo" });
+
 export const PagadorInput = z.strictObject({
   cpf_cnpj: z
     .string()
     .transform(digits)
     .pipe(z.string().refine(isValidCpfCnpj, { error: "CPF ou CNPJ inválido (confira os dígitos)" }))
     .describe("CPF ou CNPJ do pagador (com ou sem pontuação)"),
-  nome: safeTextInput(2, 100).describe("Nome ou razão social"),
+  nome: textoPagador(2, 100).describe("Nome ou razão social"),
   email: z.email({ error: "e-mail inválido" }).max(100).describe("E-mail do pagador"),
-  endereco: safeTextInput(2, 90).describe("Logradouro (rua, avenida...)"),
-  numero: safeTextInput(1, 10).optional().describe("Número"),
-  complemento: safeTextInput(1, 30).optional().describe("Complemento"),
-  bairro: safeTextInput(2, 60).describe("Bairro"),
-  cidade: safeTextInput(2, 60).describe("Cidade"),
+  endereco: textoPagador(2, 90).describe("Logradouro (rua, avenida...)"),
+  numero: textoPagador(1, 10).optional().describe("Número"),
+  complemento: textoPagador(1, 30).optional().describe("Complemento"),
+  bairro: textoPagador(2, 60).describe("Bairro"),
+  cidade: textoPagador(2, 60).describe("Cidade"),
   uf: z.enum(UFS).describe("UF, ex.: SP"),
   cep: z.string().transform(digits).pipe(z.string().regex(/^\d{8}$/, { error: "CEP com 8 dígitos" })).describe("CEP"),
   telefone: z
@@ -82,6 +101,7 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
   const { api, apiWrite, config, confirmations, logger } = deps;
   // R2 só é permitido com WRITE_LEVEL=high (standard vai até R1).
   if (!isRiskAllowed("R2", config.writeLevel) || !apiWrite) return;
+  const write = apiWrite;
 
   async function consultar(codigo: string, signal: AbortSignal) {
     const raw = await api.request({ method: "GET", path: apiPath("cobranca", "v3", "cobrancas", codigo), signal });
@@ -133,6 +153,26 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
   }
 
   const refuse = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
+
+  /**
+   * Travas por processo contra confirmações simultâneas ou em sequência rápida: a busca de duplicidade roda antes
+   * da emissão, então duas confirmações quase ao mesmo tempo passariam as duas. emAndamento: operações em curso;
+   * emitidas: seu_numero enviado ao Inter nos últimos 30 minutos (aceito ou com resultado incerto).
+   */
+  const emAndamento = new Set<string>();
+  const emitidas = new Map<string, number>();
+  const JANELA_EMITIDAS_MS = 30 * 60 * 1000;
+  async function comTrava<T>(chave: string, fn: () => Promise<T>): Promise<T> {
+    if (emAndamento.has(chave)) {
+      throw new ApiError(0, "Nada foi enviado: já existe uma operação igual em andamento para esta cobrança. Aguarde o resultado dela.", false, "not_applied");
+    }
+    emAndamento.add(chave);
+    try {
+      return await fn();
+    } finally {
+      emAndamento.delete(chave);
+    }
+  }
 
   // ---------------------------------------------------------------- emitir
   server.registerTool(
@@ -230,6 +270,7 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
         .filter(Boolean)
         .join(", ");
       const encerradas = existentes.length;
+      const chave = args.seu_numero.toUpperCase();
 
       return confirmOrPreview({
         service: confirmations,
@@ -265,12 +306,27 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
             ["Efeito", "cria uma cobrança real (boleto + Pix) que o pagador pode pagar; para desfazer, só cancelando"]
           ]
         },
-        execute: async () => {
+        execute: () => comTrava(`emitir:${chave}`, emitirAgora)
+      });
+
+      async function emitirAgora() {
+          const anterior = emitidas.get(chave);
+          if (anterior !== undefined && Date.now() - anterior < JANELA_EMITIDAS_MS) {
+            throw new ApiError(
+              0,
+              `Nada foi enviado: uma emissão com o seu_numero "${args.seu_numero}" já foi enviada ao Inter há poucos minutos por este MCP. Consulte com inter_listar_cobrancas antes de qualquer nova tentativa.`,
+              false,
+              "not_applied"
+            );
+          }
+          emitidas.set(chave, Date.now());
           let codigo: string | undefined;
           try {
-            const raw = await apiWrite.request({ method: "POST", path: apiPath("cobranca", "v3", "cobrancas"), body, reference: args.seu_numero, signal });
+            const raw = await write.request({ method: "POST", path: apiPath("cobranca", "v3", "cobrancas"), body, reference: args.seu_numero, signal });
             codigo = parseUpstream(z.object({ codigoSolicitacao: z.string().regex(/^[0-9a-fA-F-]{36}$/) }), raw, "a resposta da emissão", { logger, write: true, reference: args.seu_numero }).codigoSolicitacao;
           } catch (error) {
+            // Recusa clara do Inter (nada criado): libera o seu_numero para uma nova tentativa corrigida.
+            if (error instanceof ApiError && error.outcome === "not_applied") emitidas.delete(chave);
             if (!(error instanceof ApiError) || error.outcome !== "inconclusive") throw error;
             // Resultado incerto (C18): procura pelo seuNumero antes de responder; nunca repete o POST.
             const depois = await porSeuNumero(args.seu_numero, signal).catch(() => undefined);
@@ -306,8 +362,7 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
                 : "O Inter ainda está processando: linha digitável, Pix e PDF ficam disponíveis em instantes (consulte com inter_consultar_cobranca). Não emita de novo."
             ].join("\n")
           );
-        }
-      });
+      }
     }
   );
 
@@ -383,12 +438,18 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
             ["Situação atual", situacaoLabel(c.situacao)],
             ["Vencimento", mudaVenc ? `${br(c.dataVencimento)} → ${br(args.novo_vencimento)}` : `${br(c.dataVencimento)} (sem mudança)`],
             ["Valor", mudaValor ? `${formatMoney(c.valorNominal)} → ${formatMoney(args.novo_valor ?? 0)}` : `${formatMoney(c.valorNominal)} (sem mudança)`],
+            ...(mudaValor && (args.novo_valor ?? 0) < c.valorNominal / 2
+              ? ([["ATENÇÃO", `o valor cai ${Math.round((1 - (args.novo_valor ?? 0) / c.valorNominal) * 100)}%: confira se é isso mesmo`]] as [string, string][])
+              : []),
             ["Efeito", "o boleto e o Pix passam a valer com os novos dados; se outro sistema emitiu, atualize-o também"]
           ]
         },
-        execute: async () => {
+        execute: () => comTrava(`alterar:${codigo.toLowerCase()}`, alterarAgora)
+      });
+
+      async function alterarAgora() {
           try {
-            await apiWrite.request({ method: "PATCH", path: apiPath("cobranca", "v3", "cobrancas", codigo), body, reference: codigo, signal });
+            await write.request({ method: "PATCH", path: apiPath("cobranca", "v3", "cobrancas", codigo), body, reference: codigo, signal });
           } catch (error) {
             if (!(error instanceof ApiError) || error.outcome !== "inconclusive") throw error;
             throw new ApiError(
@@ -411,8 +472,7 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
               "Se esta cobrança veio de outro sistema (ERP/CRM), atualize-o também."
             ].join("\n")
           );
-        }
-      });
+      }
     }
   );
 }

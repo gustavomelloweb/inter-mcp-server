@@ -26,7 +26,7 @@ Riscos: **R0** leitura, **R1** escrita reversível, **R2** financeira ou irrever
 
 A API do Inter não tem "marcar como recebido": dar baixa num boleto pago por outro meio é **cancelar** o boleto com o motivo oficial `PAGODIRETOAOCLIENTE`. O MCP envia só os códigos oficiais do Inter (`PAGODIRETOAOCLIENTE`, `APEDIDODOCLIENTE`, `ACERTOS`, `SUBSTITUICAO`), nunca texto livre.
 
-**Emitir**: uma cobrança por chamada. O MCP valida CPF/CNPJ, UF e CEP, recusa valor acima do teto (`INTER_VALOR_MAXIMO`, padrão R$ 5.000), recusa `seu_numero` de cobrança ainda válida e não aceita links, e-mails ou números longos na mensagem do boleto (proteção contra golpe). Em resposta incerta, procura a cobrança pelo `seu_numero` em vez de emitir de novo.
+**Emitir**: uma cobrança por chamada. O MCP valida CPF/CNPJ, UF e CEP, recusa valor acima do teto (`INTER_VALOR_MAXIMO`, padrão R$ 5.000), recusa `seu_numero` de cobrança ainda válida e não aceita links, e-mails, telefones ou números longos na mensagem do boleto nem nos campos de texto do pagador (proteção contra golpe). Duas confirmações ao mesmo tempo da mesma cobrança não saem as duas. Em resposta incerta, procura a cobrança pelo `seu_numero` em vez de emitir de novo.
 
 **Alterar**: só vencimento e valor, só de cobrança a receber ou vencida, com prévia "antes → depois".
 

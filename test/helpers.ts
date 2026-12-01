@@ -140,7 +140,7 @@ export async function connect(route: Route, env: Record<string, string> = {}, op
   const writeAuth = options.writeAuth ?? fakeAuth(WRITE_TOKEN);
   const apiWrite =
     config.writeLevel === "high" || options.forceApiWrite ? createApiClient({ config, logger, auth: writeAuth, fetch, sleep: async () => {}, allowPlaceholderUrls: true }) : undefined;
-  const server = createServerFactory({ config, api, apiWrite, confirmations, logger, inter: { credentials, auth } })();
+  const server = createServerFactory({ config, api, apiWrite, confirmations, logger, inter: { credentials, auth, writeAuth: apiWrite ? writeAuth : undefined } })();
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const elicitations: { message: string }[] = [];

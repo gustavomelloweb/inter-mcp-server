@@ -136,6 +136,23 @@ describe("modo token (cliente sem elicitation, sandbox)", () => {
     expect(posts(harness)).toHaveLength(1);
   });
 
+  it("duas confirmações ao mesmo tempo: só um POST sai", async () => {
+    let count = 0;
+    harness = await connect(async call => {
+      if (call.method === "POST") {
+        count++;
+        await new Promise(resolve => setTimeout(resolve, 40));
+        return new Response(null, { status: 202 });
+      }
+      return json(200, cobranca());
+    }, HIGH);
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: TOOL, arguments: args() })));
+    const t2 = tokenFrom(textOf(await harness.client.callTool({ name: TOOL, arguments: args() })));
+    const h = harness;
+    await Promise.all([t1, t2].map(t => h.client.callTool({ name: TOOL, arguments: { ...args(), confirmation_token: t } })));
+    expect(count).toBe(1);
+  });
+
   it("token com argumento alterado (outro motivo) é recusado", async () => {
     harness = await connect(fakeInter(), HIGH);
     const token = tokenFrom(textOf(await harness.client.callTool({ name: TOOL, arguments: args() })));

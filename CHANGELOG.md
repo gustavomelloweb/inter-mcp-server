@@ -2,6 +2,20 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versionamento: [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.2] - 2026-12-01
+
+### Security
+- Campos de texto do pagador (nome, endereço, número, complemento, bairro, cidade) recusam links, e-mails, chaves e números longos: eles também são impressos no boleto.
+- Trava contra confirmações simultâneas em emitir, alterar e cancelar; um `seu_numero` já enviado ao Inter nos últimos 30 minutos por este MCP não é emitido de novo.
+- Prévia da alteração destaca queda de mais de 50% no valor.
+
+### Added
+- `inter_verificar_configuracao` testa a permissão de escrita quando `WRITE_LEVEL=high`.
+
+### Fixed
+- Campo opcional não preenchido no instalador (`${user_config.x}`) vale como vazio em vez de impedir o servidor de subir.
+- O build limpa a pasta `dist`: o pacote não leva mais o arquivo morto `tools/demo.js`.
+
 ## [0.3.1] - 2026-12-01
 
 ### Security
