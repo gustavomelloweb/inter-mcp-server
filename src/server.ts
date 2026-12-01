@@ -10,6 +10,7 @@ import type { ConfirmationService } from "./guards.js";
 import type { ApiClient } from "./http-client.js";
 import type { CredentialStore, TokenProvider } from "./inter-auth.js";
 import type { Logger } from "./logger.js";
+import { registerCobrancaTools } from "./tools/cobrancas.js";
 import { registerContaTools } from "./tools/conta.js";
 
 export interface ServerDeps {
@@ -34,6 +35,7 @@ export function createServerFactory(deps: ServerDeps): () => McpServer {
   return () => {
     const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: SERVER_INSTRUCTIONS });
     registerContaTools(server, deps);
+    registerCobrancaTools(server, deps);
     return server;
   };
 }

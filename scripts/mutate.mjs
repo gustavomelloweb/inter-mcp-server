@@ -60,6 +60,11 @@ const MUTATIONS = [
   ["saldo: data futura recusada", "src/tools/conta.ts", "data > today() ? `A data ${data} está no futuro.`", "false ? `A data ${data} está no futuro.`"],
   ["diagnóstico: alerta de escopo excessivo", "src/tools/conta.ts", "if (excess.length > 0) {", "if (false) {"],
   ["diagnóstico: conta mascarada", "src/tools/conta.ts", "return conta ? `****${conta.slice(-4)}` : null;", "return conta ?? null;"],
+  ["cobranças: CPF mascarado na lista", "src/tools/cobrancas.ts", "documento: maskDocument(c.pagador?.cpfCnpj)", "documento: formatDocument(c.pagador?.cpfCnpj)"],
+  ["cobranças: limite de 366 dias", "src/tools/cobrancas.ts", "periodProblem(args.data_inicial, args.data_final, 366, { allowFuture: true });\n      if (problem) return { isError: true, content: [{ type: \"text\", text: problem }] };\n      const raw = await api.request({\n        method: \"GET\",\n        path: apiPath(\"cobranca\", \"v3\", \"cobrancas\"),", "undefined;\n      if (problem) return { isError: true, content: [{ type: \"text\", text: problem }] };\n      const raw = await api.request({\n        method: \"GET\",\n        path: apiPath(\"cobranca\", \"v3\", \"cobrancas\"),"],
+  ["cobranças: nome do pagador em Markdown seguro", "src/tools/cobrancas.ts", "${markdownSafe(c.pagador.nome || \"pagador sem nome\")}", "${c.pagador.nome || \"pagador sem nome\"}"],
+  ["cobranças: código UUID na entrada", "src/tools/shared.ts", ".regex(UUID_REGEX, { error: \"o código da cobrança é um UUID", ".regex(/./, { error: \"o código da cobrança é um UUID"],
+  ["cobranças: Pix copia e cola só ASCII imprimível", "src/tools/cobrancas.ts", "pixCopiaECola: z.string().regex(/^[\\x20-\\x7E]{1,600}$/).nullish()", "pixCopiaECola: z.string().nullish()"],
   ["Inter: caminho absoluto obrigatório", "src/config.ts", ".refine(value => value.startsWith(\"~/\") || isAbsolute(value),", ".refine(() => true,"],
   ["segmento de caminho seguro", "src/http-client.ts", "|| isUnsafeSegment(value)", ""],
   [
