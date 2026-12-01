@@ -111,15 +111,17 @@ export const RETRY_POLICY = {
 
 /**
  * Como garantir que uma escrita confirmada não seja aplicada duas vezes.
- * Sem efeito na v0.1 (nenhuma escrita). Na emissão (v0.3) o Inter monta a idempotência com
- * seuNumero + valor + vencimento + CPF/CNPJ por 30 min.
+ * Sem efeito na v0.1 (nenhuma escrita). NÃO usar body-field em "seuNumero": a referência "mcp-<nonce>"
+ * (20 caracteres) passa do limite de 15 do Inter, sobrescreve o número do usuário (quebra conciliação) e
+ * anula a deduplicação do Inter (seuNumero + valor + vencimento + CPF/CNPJ, 30 min). Decidir na v0.3
+ * (auditoria N-03): manter "none" e verificar resultado incerto pelo seuNumero informado pelo usuário.
  */
 export type IdempotencyStrategy =
   | { kind: "header"; name: string }
   | { kind: "body-field"; field: string }
   | { kind: "none" };
 
-export const IDEMPOTENCY: IdempotencyStrategy = { kind: "body-field", field: "seuNumero" };
+export const IDEMPOTENCY: IdempotencyStrategy = { kind: "none" };
 
 /**
  * Status 4xx que, numa ESCRITA, não provam que nada foi aplicado (além de todo 5xx, sempre incerto).

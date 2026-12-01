@@ -411,6 +411,16 @@ describe("Inter: token, conta corrente e formato de erro", () => {
     expect(error.message).not.toContain("123.456.789-09");
   });
 
+  it("401: informa ao provedor qual token foi recusado", async () => {
+    const seen: (string | undefined)[] = [];
+    const auth = { ...fakeAuth(), invalidate: (token?: string) => void seen.push(token) };
+    let n = 0;
+    const { fetch } = fakeFetch(() => (++n === 1 ? json(401, {}) : json(200, {})));
+    const api = createApiClient({ auth, config, logger: silentLogger(), fetch, sleep: async () => {}, allowPlaceholderUrls: true });
+    await api.request({ method: "GET", path: "x", signal: signal() });
+    expect(seen).toEqual([TEST_TOKEN]);
+  });
+
   it("429 em leitura NÃO é repetido (sem Retry-After, gastaria mais cota do Inter)", async () => {
     const { api, calls } = client(() => json(429, {}));
     await failure(api.request({ method: "GET", path: "x", signal: signal() }));

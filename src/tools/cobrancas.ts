@@ -86,7 +86,8 @@ const PixSchema = z
   .object({
     txid: z.string().regex(/^[A-Za-z0-9]{1,40}$/).nullish(),
     // Pix copia e cola (BR Code): estrutura EMV e CRC16 conferidos (auditoria M-02).
-    pixCopiaECola: z.string().max(700).refine(isValidBrCode).nullish()
+    // Payload fora do padrão vira null em vez de derrubar a cobrança ou a lista inteira (auditoria N-02).
+    pixCopiaECola: z.string().max(700).refine(isValidBrCode).nullish().catch(null)
   })
   .nullish();
 
@@ -339,6 +340,7 @@ export function registerCobrancaTools(server: McpServer, deps: ServerDeps): void
         `- Multa: ${enc(detalhe.multa)} · juros/mora: ${enc(detalhe.mora)}${detalhe.descontos.length ? ` · descontos: ${detalhe.descontos.length}` : ""}`,
         `- Pagador: ${markdownSafe(detalhe.pagador.nome || "-")}${detalhe.pagador.documento ? ` (${detalhe.pagador.documento})` : ""}`,
         ...(detalhe.pagador.email ? [`- E-mail: ${markdownSafe(detalhe.pagador.email)}`] : []),
+        ...(detalhe.pagador.telefone ? [`- Telefone: ${markdownSafe(detalhe.pagador.telefone)}`] : []),
         ...(detalhe.pagador.endereco ? [`- Endereço: ${markdownSafe(detalhe.pagador.endereco)}`] : []),
         ...(detalhe.boleto.linhaDigitavel ? [`- Linha digitável: ${detalhe.boleto.linhaDigitavel}`] : []),
         ...(detalhe.pix.copiaECola ? [`- Pix copia e cola: \`${detalhe.pix.copiaECola}\``] : []),

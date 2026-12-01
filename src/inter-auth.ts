@@ -181,8 +181,11 @@ const TokenResponseSchema = z.object({
 export interface TokenProvider {
   /** Token válido (do cache ou novo). Lança ApiError com mensagem segura. */
   getToken(): Promise<string>;
-  /** Descarta o token em cache (ex.: depois de um 401). */
-  invalidate(): void;
+  /**
+   * Descarta o token em cache depois de um 401. Recebe o token que foi recusado: se outra chamada
+   * já renovou, o token novo é preservado (corrida entre chamadas paralelas, auditoria N-01).
+   */
+  invalidate(rejectedToken?: string): void;
   /** Escopos concedidos pelo Inter no último token (undefined se ainda não houve token). */
   grantedScopes(): string[] | undefined;
   /** Valores sensíveis em uso agora (para redação de mensagens). */
@@ -319,7 +322,8 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
       }
       return inflight;
     },
-    invalidate() {
+    invalidate(rejectedToken?: string) {
+      if (rejectedToken !== undefined && cached && cached.token !== rejectedToken) return;
       // Token emitido há menos de 1 minuto e já recusado: renovar de novo não resolve e gasta a cota.
       if (cached && now() - issuedAt < 60_000) {
         blocked = { until: issuedAt + 60_000, error: new ApiError(401, "O Inter recusou um token recém-emitido: confira se a integração tem os escopos de leitura.", false, "read") };

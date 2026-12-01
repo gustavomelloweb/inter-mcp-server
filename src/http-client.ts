@@ -331,7 +331,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
           // Token recusado (vencido ou revogado): descarta e tenta UMA vez com token novo.
           // Vale também para escrita: 401 significa que a operação não foi processada.
           await response.body?.cancel();
-          deps.auth.invalidate();
+          deps.auth.invalidate(token);
           authRetried = true;
           continue;
         }

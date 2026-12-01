@@ -74,7 +74,7 @@ const MUTATIONS = [
   ["Inter: limite local de pedidos de token", "src/inter-auth.ts", "if (recent.length >= TOKEN_REQUESTS_PER_MINUTE) {", "if (false) {"],
   ["Inter: 401 com token recém-emitido não renova", "src/inter-auth.ts", "if (cached && now() - issuedAt < 60_000) {", "if (false) {"],
   ["Inter: credenciais recarregadas a cada hora", "src/inter-auth.ts", " || now() - loadedAt >= 60 * 60 * 1000", ""],
-  ["cobranças: Pix BR Code com CRC", "src/tools/cobrancas.ts", "pixCopiaECola: z.string().max(700).refine(isValidBrCode).nullish()", "pixCopiaECola: z.string().max(700).nullish()"],
+  ["cobranças: Pix BR Code com CRC", "src/tools/cobrancas.ts", "pixCopiaECola: z.string().max(700).refine(isValidBrCode).nullish().catch(null)", "pixCopiaECola: z.string().max(700).nullish().catch(null)"],
   ["cobranças: CPF mascarado no detalhe sem opt-in", "src/tools/cobrancas.ts", "documento: incluir_dados_pagador ? formatDocument(p?.cpfCnpj) : maskDocument(p?.cpfCnpj),", "documento: formatDocument(p?.cpfCnpj),"],
   ["cobranças: e-mail só com opt-in", "src/tools/cobrancas.ts", "email: incluir_dados_pagador ? clean(p?.email, 320) : null,", "email: clean(p?.email, 320),"],
   ["PDF: erro de pasta sem caminho", "src/tools/arquivos.ts", "throw new ApiError(0, \"Não foi possível criar ou acessar a pasta configurada para os PDFs (INTER_PDF_DIR). Nada foi salvo.\", false, \"read\", { cause: error });", "throw error;"],
@@ -82,6 +82,7 @@ const MUTATIONS = [
   ["retry: 429 não é repetido", "src/constants.ts", "retryStatuses: [500, 502, 503, 504]", "retryStatuses: [429, 500, 502, 503, 504]"],
   ["erro: corpo não JSON ignorado", "src/constants.ts", "if (typeof body !== \"object\" || body === null) return undefined;", "if (typeof body !== \"object\" || body === null) return typeof body === \"string\" ? body : undefined;"],
   ["erro: detalhe com Markdown seguro", "src/http-client.ts", "markdownSafe(sanitizeExternalText(redactString(raw, secrets()), 500))", "sanitizeExternalText(redactString(raw, secrets()), 500)"],
+  ["Inter: invalidate preserva token renovado (corrida)", "src/inter-auth.ts", "if (rejectedToken !== undefined && cached && cached.token !== rejectedToken) return;", ""],
   ["Inter: caminho absoluto obrigatório", "src/config.ts", ".refine(value => value.startsWith(\"~/\") || isAbsolute(value),", ".refine(() => true,"],
   ["segmento de caminho seguro", "src/http-client.ts", "|| isUnsafeSegment(value)", ""],
   [

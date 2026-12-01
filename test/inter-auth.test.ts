@@ -329,6 +329,23 @@ describe("cota de token entre chamadas (auditoria M-01)", () => {
   });
 });
 
+describe("corrida de 401 entre chamadas paralelas (auditoria N-01)", () => {
+  it("invalidate com o token antigo não descarta o token novo já renovado por outra chamada", async () => {
+    let clock = 0;
+    let n = 0;
+    const { fetch, calls } = fakeFetch(() => json(200, tokenBody(`tok-${++n}-0123456789`)));
+    const auth = createTokenProvider({ config, scopes: ["extrato.read"], fetch, logger: silentLogger(), now: () => clock });
+    const t1 = await auth.getToken();
+    clock = 2 * 60_000;
+    auth.invalidate(t1); // chamada A: 401 com T1
+    const t2 = await auth.getToken();
+    clock += 1_000;
+    auth.invalidate(t1); // chamada B: 401 atrasado, também com T1
+    await expect(auth.getToken()).resolves.toBe(t2);
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe("credenciais: validade recalculada (auditoria B-05)", () => {
   it("recarrega depois de 1 hora, sem congelar dias restantes e avisos", () => {
     let clock = 0;
