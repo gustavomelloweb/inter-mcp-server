@@ -96,10 +96,11 @@ export const PING_QUERY: Record<string, string | number> = { dataInicial: todayS
  * Política de retry das LEITURAS (escritas nunca são repetidas automaticamente).
  * O Inter não documenta Retry-After; os limites são baixos (10/min em extrato e saldo), então no
  * máximo 2 tentativas (controle C8). 500 entra porque o Inter devolve 500 esporádico em GET.
+ * 429 NÃO entra: sem Retry-After, a segunda tentativa quase sempre falha e gasta mais cota.
  */
 export const RETRY_POLICY = {
   /** Status que podem ser repetidos em GET/HEAD. */
-  retryStatuses: [429, 500, 502, 503, 504] as readonly number[],
+  retryStatuses: [500, 502, 503, 504] as readonly number[],
   /** Tentativas no total (1 = sem retry). */
   maxAttempts: 2,
   /** Cabeçalhos lidos, em ordem, para saber quanto esperar (segundos ou data HTTP). */
@@ -110,16 +111,15 @@ export const RETRY_POLICY = {
 
 /**
  * Como garantir que uma escrita confirmada não seja aplicada duas vezes.
- * Sem efeito na v0.1 (nenhuma escrita). Na v0.3 (emissão, via /adicionar-tool) passa a ser
- * { kind: "body-field", field: "seuNumero" }: o Inter monta a idempotência com seuNumero + valor +
- * vencimento + CPF/CNPJ por 30 min. Até a Wave 1 fica o padrão do template, do qual as tools demo dependem.
+ * Sem efeito na v0.1 (nenhuma escrita). Na emissão (v0.3) o Inter monta a idempotência com
+ * seuNumero + valor + vencimento + CPF/CNPJ por 30 min.
  */
 export type IdempotencyStrategy =
   | { kind: "header"; name: string }
   | { kind: "body-field"; field: string }
   | { kind: "none" };
 
-export const IDEMPOTENCY: IdempotencyStrategy = { kind: "body-field", field: "externalReference" };
+export const IDEMPOTENCY: IdempotencyStrategy = { kind: "body-field", field: "seuNumero" };
 
 /**
  * Status 4xx que, numa ESCRITA, não provam que nada foi aplicado (além de todo 5xx, sempre incerto).
@@ -132,7 +132,8 @@ export const WRITE_INCONCLUSIVE_STATUSES: readonly number[] = [408, 409];
  * (pode conter dado pessoal). O resultado passa por redação de segredos e sanitização.
  */
 export function extractUpstreamErrorDetail(body: unknown): string | undefined {
-  if (typeof body !== "object" || body === null) return typeof body === "string" ? body : undefined;
+  // Corpo que não é JSON (ex.: página HTML de um gateway) não vira detalhe.
+  if (typeof body !== "object" || body === null) return undefined;
   const record = body as Record<string, unknown>;
   const parts: string[] = [];
   for (const key of ["title", "detail", "message", "error_description", "error"]) {

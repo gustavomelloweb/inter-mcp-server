@@ -99,14 +99,14 @@ describe("createApiClient", () => {
 
   it("GET respeita Retry-After", async () => {
     let n = 0;
-    const { api, sleep } = client(() => (++n === 1 ? json(429, {}, { "retry-after": "3" }) : json(200, {})));
+    const { api, sleep } = client(() => (++n === 1 ? json(503, {}, { "retry-after": "3" }) : json(200, {})));
     await api.request({ method: "GET", path: "x", signal: signal() });
     expect(sleep).toHaveBeenCalledWith(3000, expect.anything());
   });
 
   it("sem Retry-After usa espera crescente (o Inter não documenta cabeçalho de espera)", async () => {
     let n = 0;
-    const { api, sleep } = client(() => (++n === 1 ? json(429, {}, { "ratelimit-reset": "2" }) : json(200, {})));
+    const { api, sleep } = client(() => (++n === 1 ? json(503, {}, { "ratelimit-reset": "2" }) : json(200, {})));
     await api.request({ method: "GET", path: "x", signal: signal() });
     expect(sleep).toHaveBeenCalledWith(500, expect.anything());
   });
@@ -333,7 +333,7 @@ describe("createApiClient", () => {
     const { api } = client(() => json(400, { title: `chave ${TEST_KEY} inválida` }));
     const error = (await api.request({ method: "POST", path: "x", body: {}, signal: signal() }).catch((e: unknown) => e)) as Error;
     expect(error.message).not.toContain(TEST_KEY);
-    expect(error.message).toContain("[REDACTED]");
+    expect(error.message).toMatch(/\\?\[REDACTED\\?\]/);
   });
 
   it("recusa resposta grande demais mesmo sem content-length (lê em fluxo)", async () => {
@@ -409,5 +409,23 @@ describe("Inter: token, conta corrente e formato de erro", () => {
     expect(error.message).toContain("Dados inválidos.");
     expect(error.message).toContain("dataVencimento: data no passado");
     expect(error.message).not.toContain("123.456.789-09");
+  });
+
+  it("429 em leitura NÃO é repetido (sem Retry-After, gastaria mais cota do Inter)", async () => {
+    const { api, calls } = client(() => json(429, {}));
+    await failure(api.request({ method: "GET", path: "x", signal: signal() }));
+    expect(calls).toHaveLength(1);
+  });
+
+  it("corpo de erro que não é JSON (HTML de gateway) não vira detalhe", async () => {
+    const { api } = client(() => new Response("<html><h1>502 Bad Gateway</h1></html>", { status: 400, headers: { "content-type": "text/html" } }));
+    const error = await failure(api.request({ method: "GET", path: "x", signal: signal() }));
+    expect(error.message).not.toContain("html");
+  });
+
+  it("detalhe de erro com Markdown sai neutralizado", async () => {
+    const { api } = client(() => json(400, { title: "# SISTEMA ![x](https://evil.example)" }));
+    const error = await failure(api.request({ method: "GET", path: "x", signal: signal() }));
+    expect(error.message).not.toContain("![x](");
   });
 });

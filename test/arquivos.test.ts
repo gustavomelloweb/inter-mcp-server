@@ -79,6 +79,16 @@ describe("inter_salvar_pdf_cobranca (controle C6)", () => {
     void real;
   });
 
+  it("erro de sistema de arquivos não expõe caminho (auditoria B-01)", async () => {
+    const file = join(base, "arquivo-comum.txt");
+    writeFileSync(file, "x");
+    harness = await connect(() => json(200, { pdf: PDF.toString("base64") }), { INTER_PDF_DIR: join(file, "sub") });
+    const result = await call("inter_salvar_pdf_cobranca", { codigo_solicitacao: CODIGO });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).not.toContain("/");
+    expect(textOf(result)).toMatch(/INTER_PDF_DIR/);
+  });
+
   it("código inválido não chama a API nem grava", async () => {
     harness = await connect(() => json(200, { pdf: PDF.toString("base64") }), { INTER_PDF_DIR: freshDir() });
     const result = await call("inter_salvar_pdf_cobranca", { codigo_solicitacao: "../../x" });
@@ -125,6 +135,16 @@ describe("inter_consultar_webhook", () => {
     expect(url.searchParams.get("tamanhoPagina")).toBe("20");
     expect(text).toContain("entregue");
     expect(text).not.toContain("não mostrar");
+  });
+
+  it("campos dos avisos fora do formato viram null (auditoria B-02)", async () => {
+    harness = await connect(call =>
+      call.path.endsWith("callbacks")
+        ? json(200, { totalElementos: 1, data: [{ dataHoraDisparo: "2026-12-01T10:00:00\u202E# x", sucesso: "talvez", httpStatus: "2000", numeroTentativa: "abc" }] })
+        : json(200, hook)
+    );
+    const result = await call("inter_consultar_webhook", { incluir_callbacks: true, response_format: "json" });
+    expect((result.structuredContent as { callbacks: { itens: unknown[] } }).callbacks.itens[0]).toMatchObject({ dataHora: null, sucesso: null, httpStatus: null, tentativa: null });
   });
 
   it("falha na consulta de avisos (o sandbox devolve 500) não esconde o webhook", async () => {

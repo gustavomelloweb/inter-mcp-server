@@ -16,6 +16,11 @@ import { Agent, fetch as undiciFetch } from "undici";
 import * as z from "zod/v4";
 import type { Config } from "./config.js";
 import { API_BASE_URLS, CERT_WARNING_DAYS, EXCESSIVE_SCOPE_PATTERNS, SERVER_NAME, SERVER_VERSION, TOKEN_PATH } from "./constants.js";
+
+/** Pausa local depois de 429 ou credencial recusada no token. */
+const TOKEN_BLOCK_MS = 60_000;
+/** Limite local de pedidos de token por minuto (o Inter aceita 5; deixamos 1 de folga para outros sistemas). */
+const TOKEN_REQUESTS_PER_MINUTE = 4;
 import { ApiError } from "./http-client.js";
 import type { Logger } from "./logger.js";
 
@@ -127,11 +132,15 @@ export function createCredentialStore(
   load: typeof loadCredentials = loadCredentials,
   now: () => number = Date.now
 ): CredentialStore {
+  let loadedAt = 0;
   let cached: LoadedCredentials | undefined;
   return {
     get() {
-      if (cached && cached.info.validTo.getTime() > now()) return cached;
-      cached = load(paths, now());
+      // Recarrega a cada hora (ou se venceu): validade, dias restantes e avisos nunca ficam congelados.
+      if (!cached || cached.info.validTo.getTime() <= now() || now() - loadedAt >= 60 * 60 * 1000) {
+        cached = load(paths, now());
+        loadedAt = now();
+      }
       return cached;
     }
   };
@@ -197,8 +206,30 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
   let cached: { token: string; refreshAt: number; scopes: string[] } | undefined;
   let lastScopes: string[] | undefined;
   let inflight: Promise<string> | undefined;
+  /** Depois de 429 ou credencial recusada, nenhum pedido sai até este instante (cota de 5 tokens/min, C7). */
+  let blocked: { until: number; error: ApiError } | undefined;
+  /** Instantes dos últimos pedidos de token: no máximo TOKEN_REQUESTS_PER_MINUTE por minuto. */
+  const recent: number[] = [];
+  /** Momento em que o token atual foi emitido (evita renovar de novo logo depois de um 401). */
+  let issuedAt = 0;
+
+  function block(error: ApiError): ApiError {
+    blocked = { until: now() + TOKEN_BLOCK_MS, error };
+    return error;
+  }
 
   async function requestToken(): Promise<string> {
+    const at = now();
+    while (recent.length > 0 && at - (recent[0] ?? 0) >= 60_000) recent.shift();
+    if (recent.length >= TOKEN_REQUESTS_PER_MINUTE) {
+      throw new ApiError(
+        429,
+        "Muitos pedidos de token ao Inter no último minuto (a integração aceita 5). Aguarde 1 minuto antes de nova consulta.",
+        false,
+        "read"
+      );
+    }
+    recent.push(at);
     const body = new URLSearchParams({
       client_id: deps.config.clientId,
       client_secret: deps.config.apiKey,
@@ -234,20 +265,24 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
     deps.logger.info("pedido de token ao Inter", { status: response.status, ms: now() - started });
     if (response.status === 429) {
       await response.body?.cancel();
-      throw new ApiError(
-        429,
-        "O Inter limita a 5 pedidos de token por minuto para esta integração e o limite foi atingido. Aguarde 1 minuto antes de nova consulta.",
-        false,
-        "read"
+      throw block(
+        new ApiError(
+          429,
+          "O Inter limita a 5 pedidos de token por minuto para esta integração e o limite foi atingido. Aguarde 1 minuto antes de nova consulta.",
+          false,
+          "read"
+        )
       );
     }
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       await response.body?.cancel();
-      throw new ApiError(
-        response.status,
-        `O Inter recusou as credenciais (HTTP ${response.status}): confira Client ID, Client Secret, se certificado e chave são desta integração e se ela tem os escopos de leitura (extrato e cobranças).`,
-        false,
-        "read"
+      throw block(
+        new ApiError(
+          response.status,
+          `O Inter recusou as credenciais (HTTP ${response.status}): confira Client ID, Client Secret, se certificado e chave são desta integração e se ela tem os escopos de leitura (extrato e cobranças). Depois de corrigir, aguarde 1 minuto ou reinicie o cliente.`,
+          false,
+          "read"
+        )
       );
     }
     if (!response.ok) {
@@ -266,12 +301,17 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
     const scopes = (parsed.scope ?? "").split(/\s+/).filter(Boolean);
     lastScopes = scopes;
     cached = { token: parsed.access_token, refreshAt, scopes };
+    issuedAt = now();
     return parsed.access_token;
   }
 
   return {
     async getToken() {
       if (cached && now() < cached.refreshAt) return cached.token;
+      if (blocked && now() < blocked.until) {
+        const seconds = Math.ceil((blocked.until - now()) / 1000);
+        throw new ApiError(blocked.error.status, `${blocked.error.message} (pausa local: mais ${seconds} s)`, false, "read");
+      }
       if (!inflight) {
         inflight = requestToken().finally(() => {
           inflight = undefined;
@@ -280,6 +320,10 @@ export function createTokenProvider(deps: TokenProviderDeps): TokenProvider {
       return inflight;
     },
     invalidate() {
+      // Token emitido há menos de 1 minuto e já recusado: renovar de novo não resolve e gasta a cota.
+      if (cached && now() - issuedAt < 60_000) {
+        blocked = { until: issuedAt + 60_000, error: new ApiError(401, "O Inter recusou um token recém-emitido: confira se a integração tem os escopos de leitura.", false, "read") };
+      }
       cached = undefined;
     },
     grantedScopes() {

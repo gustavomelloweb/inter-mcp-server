@@ -1,73 +1,128 @@
-# inter-mcp-server
+# MCP Inter (inter-mcp-server)
 
-Servidor MCP para a API Banco Inter, construído com o padrão Velosite (velosite-mcp-builder).
+Servidor MCP que conecta o Claude à conta PJ do **Banco Inter** pela API oficial (mTLS + OAuth). A versão 0.1 só consulta: saldo, extrato e cobranças (boleto com Pix), PDF do boleto e diagnóstico do webhook. É independente de qualquer sistema (Perfex, ERP, CRM) e reutilizável por qualquer empresa: cada uma instala o seu, com a própria integração do Inter.
 
-> Este README é preenchido pelo @release-engineer na entrega. Seções marcadas com TODO(release) precisam ser completadas com os dados reais.
-
-## O que este servidor faz
-
-TODO(release): uma frase sobre o que o servidor permite fazer na API Banco Inter.
+Construído com o padrão Velosite (velosite-mcp-builder): só leitura por padrão, sandbox por padrão, testes sem rede, prova por mutação e auditoria de segurança independente.
 
 ## Tools
 
 | Tool | Risco | O que faz | Disponível com |
 |------|-------|-----------|----------------|
-| TODO(release) | R0 | ... | sempre |
+| `inter_verificar_configuracao` | R0 | Diagnóstico: ambiente, conta, validade do certificado, token aceito, escopos concedidos | sempre |
+| `inter_consultar_saldo` | R0 | Saldo disponível, bloqueios e limite, agora ou numa data | sempre |
+| `inter_consultar_extrato` | R0 | Entradas e saídas de até 90 dias, com filtros, paginado | sempre |
+| `inter_listar_cobrancas` | R0 | Cobranças por período (vencimento, emissão ou pagamento), situação, pagador, CPF/CNPJ, seu número | sempre |
+| `inter_consultar_cobranca` | R0 | Detalhe de uma cobrança: valores, multa, juros, pagador, linha digitável, Pix copia e cola | sempre |
+| `inter_resumir_cobrancas` | R0 | Totais por situação (a receber, recebido, vencido, cancelado...) | sempre |
+| `inter_salvar_pdf_cobranca` | R0 | Salva o PDF do boleto numa pasta fixa (nunca sobrescreve) | sempre |
+| `inter_consultar_webhook` | R0 | Webhook cadastrado e avisos enviados pelo Inter (diagnóstico de baixa automática) | sempre |
 
-Riscos: **R0** leitura, **R1** escrita reversível, **R2** financeira ou irreversível, **R3** destrutiva.
-R2 e R3 nunca executam sem confirmação. Com clientes que suportam confirmação direta (elicitation), o servidor pergunta ao usuário e só executa com "sim". Sem esse suporte, em sandbox, a primeira chamada mostra uma prévia e um token, e a execução só acontece com o token, para os mesmos argumentos, uma única vez. Em produção, sem esse suporte, R2/R3 ficam bloqueadas (a menos que `CONFIRMATION_MODE=token`).
+Riscos: **R0** leitura, **R1** escrita reversível, **R2** financeira ou irreversível, **R3** destrutiva. A v0.1 não tem nenhuma tool de escrita, nem com `WRITE_LEVEL=high`.
 
-Se uma escrita terminar em resultado incerto (timeout, falha de rede, erro 5xx), o servidor avisa que ela pode ou não ter sido aplicada e manda consultar antes de repetir.
+Próximas versões (planejadas): **v0.2** cancelar e dar baixa em boleto (R3, com confirmação humana); **v0.3** emitir e editar cobrança (R2). Pagamentos, Pix enviado e TED não fazem parte do escopo deste MCP.
 
-## Configuração
+## 1. Criar a integração no Inter (uma vez por empresa)
 
-Todas as opções são variáveis de ambiente. Nenhum segredo vai no código ou no repositório.
+1. No **Internet Banking PJ** do Inter: *Soluções para sua empresa* → *Nova integração* (produção). Para testes: [developers.inter.co/sandbox](https://developers.inter.co/sandbox) (o Sandbox permite uma integração ativa por conta).
+2. Nome sugerido: `MCP Inter`. Marque **só**:
+   - **Consultar extrato e saldo**
+   - **Consultar cobranças e exportar para PDF**
+   Não marque pagamentos, Pix, TED nem webhooks. O MCP pede ao Inter só esses dois escopos de leitura, mas uma integração com mais permissões é um risco maior se o certificado vazar.
+3. Baixe o **certificado (.crt)** e a **chave (.key)** e anote **Client ID** e **Client Secret**.
+4. Guarde certificado e chave numa pasta **local, fora do OneDrive/iCloud/Dropbox/Google Drive**, e proteja a chave:
+   ```bash
+   mkdir -p ~/.inter-mcp && mv ~/Downloads/*Inter*.crt ~/Downloads/*Inter*.key ~/.inter-mcp/
+   chmod 700 ~/.inter-mcp && chmod 600 ~/.inter-mcp/*.key
+   ```
+   O certificado de produção vale 1 ano (sandbox: 30 dias). O MCP avisa 15 dias antes de vencer.
+
+## 2. Instalar no Claude Desktop (pacote .mcpb)
+
+1. Dê dois cliques em `inter-mcp-server-v0.1.0.mcpb` (ou arraste para a janela do Claude Desktop; ou *Settings → Extensions → Advanced settings → Install Extension*).
+2. Preencha a tela de configuração:
+
+| Campo | O que colocar |
+|-------|---------------|
+| Client ID | Client ID da integração |
+| Client Secret | Client Secret (guardado de forma segura pelo app) |
+| Certificado (.crt) | o arquivo .crt da integração |
+| Chave privada (.key) | o arquivo .key da integração |
+| Ambiente | `sandbox` (testes) ou `production` |
+| Conta corrente | só se a integração tiver mais de uma conta (números com dígito, sem zeros à esquerda) |
+| Pasta dos PDFs | onde salvar boletos (padrão `~/Downloads/inter-boletos`) |
+
+3. Peça ao Claude: *"verifique a configuração do Inter"*. A resposta deve dizer **pronto**.
+
+Trocou certificado ou chave? Atualize os arquivos e reinicie o Claude Desktop.
+
+### Claude Code (alternativa)
+
+```bash
+claude mcp add inter --scope user \
+  -e INTER_CLIENT_ID=... -e INTER_CLIENT_SECRET=... \
+  -e INTER_CERT_PATH=$HOME/.inter-mcp/certificado.crt -e INTER_KEY_PATH=$HOME/.inter-mcp/chave.key \
+  -e MCP_ENV=sandbox \
+  -- node /caminho/para/inter-mcp-server/dist/index.js
+```
+Atenção: nesse modo o client secret fica em texto no arquivo de configuração do Claude Code. Prefira o pacote .mcpb no Claude Desktop.
+
+## Configuração (variáveis de ambiente)
 
 | Variável | Padrão | Descrição |
 |----------|--------|-----------|
-| `INTER_API_KEY` | (obrigatória) | Chave da API Banco Inter |
+| `INTER_CLIENT_ID` | (obrigatória) | Client ID da integração |
+| `INTER_CLIENT_SECRET` | (obrigatória) | Client Secret da integração |
+| `INTER_CERT_PATH` | (obrigatória) | Caminho absoluto (ou `~/...`) do certificado .crt |
+| `INTER_KEY_PATH` | (obrigatória) | Caminho absoluto (ou `~/...`) da chave .key |
+| `INTER_CONTA_CORRENTE` | vazio | Conta corrente, só para integração com várias contas |
+| `INTER_PDF_DIR` | `~/Downloads/inter-boletos` | Pasta dos PDFs de boletos |
 | `MCP_ENV` | `sandbox` | `sandbox` ou `production` (produção só de forma explícita) |
-| `WRITE_LEVEL` | `none` | `none` só leitura, `standard` + escritas reversíveis, `high` + financeiras e destrutivas |
-| `CONFIRMATION_MODE` | `elicitation` em produção, `auto` em sandbox | Como R2/R3 são confirmadas: `elicitation` (só confirmação direta do usuário; bloqueia se o cliente não suportar), `auto` (direta quando possível, senão prévia + token), `token` (sempre prévia + token; risco aceito) |
-| `REQUEST_TIMEOUT_MS` | `30000` | Timeout de cada chamada à API |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (logs vão para stderr) |
-
-
-## Instalação local
-
-Requisitos: Node.js 22.12 ou superior.
-
-```bash
-npm ci
-npm run check   # typecheck, lint, testes, build e smoke test
-```
-
-TODO(release): instruções de conexão no cliente usado (Claude Desktop, Claude Code ou pacote .mcpb), geradas pelo @release-engineer a partir de references/distribuicao.md do plugin.
+| `WRITE_LEVEL` | `none` | Sem efeito na v0.1 (não há tools de escrita) |
+| `REQUEST_TIMEOUT_MS` | `30000` | Timeout de cada chamada |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (logs em stderr) |
 
 ## Segurança
 
-- Só leitura por padrão. Tools de escrita nem aparecem para o modelo sem `WRITE_LEVEL`.
-- Sandbox por padrão. Produção exige `MCP_ENV=production`.
-- Retry automático só em leituras. Escritas nunca são repetidas automaticamente.
-- Textos vindos da API são tratados como dados: sanitizados e limitados.
-- Logs em stderr, com chaves e tokens redigidos.
-- Dependências com lockfile, `ignore-scripts` ativo e `npm audit` no processo de entrega.
-- Nunca marque "permitir sempre" para tools R2/R3 no cliente.
+- **Só leitura**: o token é pedido ao Inter só com `extrato.read` e `boleto-cobranca.read`.
+- **Sem segredos na saída**: client secret, client id, token, conteúdo e caminho dos arquivos de credencial nunca aparecem em respostas, erros ou logs.
+- **Credenciais validadas**: certificado e chave precisam formar par e estar no prazo; há aviso para chave com permissão aberta, pasta sincronizada e vencimento próximo.
+- **Cota do Inter respeitada**: token reaproveitado (o Inter permite 5 pedidos de token por minuto para a integração inteira) e consultas com no máximo 2 tentativas, sem varrer páginas sozinho. Uso intenso pode afetar outros sistemas que usam a mesma conta no mesmo minuto.
+- **LGPD**: CPF de pagadores aparece mascarado nas listagens; o completo só no detalhe de uma cobrança.
+- **Texto de terceiros** (descrição de Pix, nome do pagador) é tratado como dado: sanitizado e sem Markdown ativo.
+- **PDF**: só na pasta configurada, nome gerado pelo servidor, nunca sobrescreve, arquivo com permissão 600.
+- **Outros MCPs**: o extrato traz textos de terceiros. Não deixe aprovação automática ("permitir sempre") para tools que enviam e-mail, mensagens ou acessam sites na mesma conversa.
+
+## Solução de problemas
+
+| Sintoma | Causa provável | O que fazer |
+|---------|----------------|-------------|
+| "recusou as credenciais (HTTP 400/401/403)" | Client ID/Secret errados, ambiente trocado ou integração sem os escopos de leitura | Confira os dados e o campo Ambiente; `inter_verificar_configuracao` |
+| "não conectar ao Inter ... certificado mTLS recusado" | Certificado/chave de outra integração ou de outro ambiente | Use os arquivos baixados com esta integração |
+| "certificado venceu" | Validade expirada | Gere novo certificado na integração e atualize os arquivos |
+| "limita a 5 pedidos de token por minuto" | Muitos reinícios ou outro sistema usando a mesma integração | Aguarde 1 minuto |
+| Extrato com datas antigas no sandbox | Dados fictícios do ambiente de testes do Inter | Normal no sandbox |
+
+## Rotação e revogação
+
+- **Vazou o client secret ou a chave?** No Internet Banking, revogue a integração do MCP e crie outra. Como ela é exclusiva do MCP, ERP, CRM e outros sistemas não param.
+- **Rotação anual**: ao renovar o certificado, atualize os arquivos e reinicie o Claude Desktop.
+- **Voltar uma versão**: reinstale o `.mcpb` anterior (Settings → Extensions).
 
 ## Desenvolvimento
 
+Requisitos: Node.js 22.12 ou superior.
+
 | Comando | O que faz |
 |---------|-----------|
-| `npm run check` | Pipeline completa (use antes de qualquer entrega) |
-| `npm test` | Testes (sem rede) |
-| `npm run smoke` | Sobe o build (stdio e, se houver, HTTP) e valida o contrato básico |
-| `npm run ping` | Teste de conexão real: uma leitura em `PING_PATH` com a chave do `.env`; mostra só status e tempo |
-| `npm run mutate` | Quebra cada proteção de propósito e confirma que os testes pegam (proteção sem teste = falha) |
-| `npm run inspector` | Abre o MCP Inspector para exploração manual |
-| `npm run audit` | Auditoria de dependências (falha em high/critical) |
-| `npm run fingerprint` | Impressão digital do código, registrada nos relatórios de testes e auditoria |
-| `npm run start:dev` | Só desenvolvimento: sobe o build lendo variáveis de um `.env` local (ignorado pelo git) |
+| `npm run check` | Typecheck, lint, testes (sem rede), build e smoke |
+| `npm run ping` | Conexão real (com `.env` de sandbox): certificado, token e uma leitura; mostra só status |
+| `node --env-file=.env scripts/sandbox-check.mjs '[["inter_consultar_saldo", {}]]'` | Chama tools reais via cliente MCP (só sandbox) |
+| `npm run mutate` | Prova por mutação das proteções |
+| `npm run fingerprint` | Impressão digital do código (registrada nos relatórios de testes e auditoria) |
+| `npm run inspector` | MCP Inspector para exploração manual |
 
-## Histórico
+Documentação do projeto: `docs/mcp/` (enquadramento, dossiê da API, ameaças, plano, revisões, testes, auditoria).
 
-Veja CHANGELOG.md.
+## Autor
+
+Velosite — contato@velosite.com.br. Veja CHANGELOG.md.

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { crc16 } from "../src/tools/shared.js";
 import { type Harness, connect, json, textOf } from "./helpers.js";
+
+/** BR Code válido de teste (estrutura EMV + CRC16). */
+function brCode(body = "26930014br.gov.bcb.pix2571spi-qrcode-h.bancointer.com.br/x5204000053039865802BR"): string {
+  const base = `000201${body}6304`;
+  return base + crc16(base);
+}
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -27,7 +34,7 @@ const item = (extra: Record<string, unknown> = {}, pagador: Record<string, unkno
     ...extra
   },
   boleto: { nossoNumero: "1234567890", linhaDigitavel: "0".repeat(47), codigoBarras: "1".repeat(44) },
-  pix: { txid: "ABC123", pixCopiaECola: "00020101021226930014br.gov.bcb.pix2571spi-qrcode-h.bancointer.com.br/x5204000053039865802BR6304ABCD" }
+  pix: { txid: "ABC123", pixCopiaECola: brCode() }
 });
 
 const lista = (cobrancas: unknown[], extra: Record<string, unknown> = {}) =>
@@ -145,7 +152,7 @@ describe("inter_consultar_cobranca", () => {
     harness = await connect(() =>
       json(200, item({ valorNominal: 63, multa: { codigo: "PERCENTUAL", taxa: 5 }, mora: { codigo: "TAXAMENSAL", taxa: 5 }, descontos: [] }, { cpfCnpj: "12345678909", email: "a@b.com", endereco: "Rua X", cidade: "Bauru", uf: "SP" }))
     );
-    const result = await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO, response_format: "json" });
+    const result = await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO, incluir_dados_pagador: true, response_format: "json" });
     expect(harness.calls[0]?.url.pathname).toBe(`/cobranca/v3/cobrancas/${CODIGO}`);
     expect(result.structuredContent).toMatchObject({
       valor: 63,
@@ -179,6 +186,30 @@ describe("inter_consultar_cobranca", () => {
     const result = await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/Não encontrado|Não Encontrado/);
+  });
+
+  it("LGPD (M-03): sem opt-in, CPF mascarado e sem e-mail, telefone ou endereço", async () => {
+    harness = await connect(() => json(200, item({}, { cpfCnpj: "12345678909", email: "a@b.com", ddd: "14", telefone: "999999999", endereco: "Rua X", cidade: "Bauru" })));
+    const result = await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO, response_format: "json" });
+    const text = JSON.stringify(result.structuredContent);
+    for (const personal of ["12345678909", "123.456.789-09", "a@b.com", "999999999", "Rua X"]) expect(text, personal).not.toContain(personal);
+    expect(result.structuredContent).toMatchObject({ pagador: { documento: "***.456.789-**", email: null, telefone: null, endereco: null } });
+    const md = textOf(await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO }));
+    expect(md).not.toContain("a@b.com");
+    expect(md).not.toContain("123.456.789-09");
+  });
+
+  it("Pix (M-02): payload com Markdown ou CRC inválido é recusado; válido sai como código", async () => {
+    for (const bad of ["![x](https://evil.example/leak?q=) [link](https://evil)", `000201${"A".repeat(20)}63041234`, `${brCode()}\`x`]) {
+      const fixture = item();
+      fixture.pix.pixCopiaECola = bad;
+      harness = await connect(() => json(200, fixture));
+      expect((await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO })).isError, bad).toBe(true);
+      await harness.close();
+      harness = undefined;
+    }
+    harness = await connect(() => json(200, item()));
+    expect(textOf(await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO }))).toContain(`\`${brCode()}\``);
   });
 
   it("Pix copia e cola com caractere de controle é recusado (contrato)", async () => {

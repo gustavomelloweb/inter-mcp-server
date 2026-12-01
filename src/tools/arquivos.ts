@@ -55,8 +55,14 @@ export function pdfFileName(codigo: string, date: string, suffix = 0): string {
 
 /** Cria a pasta (700) se não existir; recusa se o caminho for um link simbólico ou não for pasta. */
 async function ensurePdfDir(dir: string): Promise<void> {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const info = await lstat(dir);
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    info = await lstat(dir);
+  } catch (error) {
+    // Sem caminho na mensagem (auditoria B-01).
+    throw new ApiError(0, "Não foi possível criar ou acessar a pasta configurada para os PDFs (INTER_PDF_DIR). Nada foi salvo.", false, "read", { cause: error });
+  }
   if (info.isSymbolicLink() || !info.isDirectory()) {
     throw new ApiError(0, "A pasta configurada para os PDFs (INTER_PDF_DIR) não é uma pasta comum. Nada foi salvo.", false, "read");
   }
@@ -86,6 +92,10 @@ async function writeExclusive(dir: string, codigo: string, bytes: Buffer): Promi
 function displayPath(path: string): string {
   const home = homedir();
   return path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
+}
+
+function matching(value: string | null, pattern: RegExp): string | null {
+  return value !== null && pattern.test(value) ? value : null;
 }
 
 function pickString(record: Record<string, unknown>, keys: string[], max = 200): string | null {
@@ -186,11 +196,12 @@ export function registerArquivoTools(server: McpServer, deps: ServerDeps): void 
             total: page.totalElementos ?? null,
             pagina,
             temMais: page.ultimaPagina === false,
+            // Formato validado campo a campo (auditoria B-02): o que não bater vira null.
             itens: (page.data ?? []).slice(0, 20).map(entry => ({
-              dataHora: pickString(entry, ["dataHoraDisparo", "dataHora", "dataEnvio"], 40),
-              sucesso: pickString(entry, ["sucesso", "success"], 10),
-              httpStatus: pickString(entry, ["httpStatus", "status", "codigoHttp"], 10),
-              tentativa: pickString(entry, ["numeroTentativa", "tentativa"], 10),
+              dataHora: matching(pickString(entry, ["dataHoraDisparo", "dataHora", "dataEnvio"], 40), /^\d{4}-\d{2}-\d{2}T[0-9:.]+(Z|[+-]\d{2}:?\d{2})?$/),
+              sucesso: matching(pickString(entry, ["sucesso", "success"], 10), /^(true|false)$/),
+              httpStatus: matching(pickString(entry, ["httpStatus", "status", "codigoHttp"], 10), /^\d{3}$/),
+              tentativa: matching(pickString(entry, ["numeroTentativa", "tentativa"], 10), /^\d{1,3}$/),
               erro: pickString(entry, ["mensagemErro", "erro", "error"], 200)
             }))
           };

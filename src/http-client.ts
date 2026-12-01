@@ -22,7 +22,7 @@ import {
 } from "./constants.js";
 import type { TokenProvider } from "./inter-auth.js";
 import { type Logger, redactString } from "./logger.js";
-import { sanitizeExternalText } from "./output.js";
+import { markdownSafe, sanitizeExternalText } from "./output.js";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type QueryValue = string | number | boolean | undefined;
@@ -256,7 +256,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
 
   /** Detalhe da API para o modelo: primeiro remove segredos, depois sanitiza e corta. */
   const cleanDetail = (raw: string | undefined): string | undefined =>
-    raw ? sanitizeExternalText(redactString(raw, secrets()), 500) || undefined : undefined;
+    raw ? markdownSafe(sanitizeExternalText(redactString(raw, secrets()), 500)) || undefined : undefined;
 
   return {
     async request(req: ApiRequest): Promise<unknown> {

@@ -196,6 +196,7 @@ describe("createTokenProvider (controles C1, C3, C7)", () => {
     expect(await auth.getToken()).toBe("tok-1-0123456789");
     clock = 56 * 60 * 1000;
     expect(await auth.getToken()).toBe("tok-2-0123456789");
+    clock += 61_000;
     auth.invalidate();
     expect(await auth.getToken()).toBe("tok-3-0123456789");
     expect(calls).toHaveLength(3);
@@ -265,6 +266,88 @@ describe("createTokenProvider (controles C1, C3, C7)", () => {
     const all = lines.join("\n");
     expect(all).not.toContain(TEST_KEY);
     expect(all).not.toContain("tok-abc-0123456789");
+  });
+});
+
+describe("cota de token entre chamadas (auditoria M-01)", () => {
+  it("depois de 429 no token, as próximas chamadas não saem para a rede por 1 minuto", async () => {
+    let clock = 0;
+    const { fetch, calls } = fakeFetch(() => json(429, {}));
+    const auth = createTokenProvider({ config, scopes: ["extrato.read"], fetch, logger: silentLogger(), now: () => clock });
+    for (let i = 0; i < 10; i++) await auth.getToken().catch(() => undefined);
+    expect(calls).toHaveLength(1);
+    const error = (await auth.getToken().catch((e: unknown) => e)) as ApiError;
+    expect(error.message).toMatch(/pausa local/);
+    clock = 61_000;
+    await auth.getToken().catch(() => undefined);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("credencial recusada (400) também pausa: 10 chamadas = 1 pedido", async () => {
+    const { fetch, calls } = fakeFetch(() => json(400, {}));
+    const auth = createTokenProvider({ config, scopes: ["extrato.read"], fetch, logger: silentLogger() });
+    for (let i = 0; i < 10; i++) await auth.getToken().catch(() => undefined);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("limite local de 4 pedidos de token por minuto, mesmo com falhas de rede", async () => {
+    let clock = 0;
+    const auth = createTokenProvider({ config, scopes: ["extrato.read"], fetch: () => Promise.reject(new TypeError("rede")), logger: silentLogger(), now: () => clock });
+    let attempts = 0;
+    const counting = createTokenProvider({
+      config,
+      scopes: ["extrato.read"],
+      fetch: () => {
+        attempts++;
+        return Promise.reject(new TypeError("rede"));
+      },
+      logger: silentLogger(),
+      now: () => clock
+    });
+    for (let i = 0; i < 10; i++) await counting.getToken().catch(() => undefined);
+    expect(attempts).toBe(4);
+    const error = (await counting.getToken().catch((e: unknown) => e)) as ApiError;
+    expect(error.status).toBe(429);
+    clock = 60_000;
+    await counting.getToken().catch(() => undefined);
+    expect(attempts).toBe(5);
+    void auth;
+  });
+
+  it("401 com token recém-emitido não renova de novo (evita gastar a cota)", async () => {
+    let clock = 0;
+    const { fetch, calls } = fakeFetch(() => json(200, tokenBody()));
+    const auth = createTokenProvider({ config, scopes: ["extrato.read"], fetch, logger: silentLogger(), now: () => clock });
+    await auth.getToken();
+    clock = 5_000;
+    auth.invalidate();
+    await expect(auth.getToken()).rejects.toThrow(/recém-emitido/);
+    expect(calls).toHaveLength(1);
+    clock = 61_000;
+    await auth.getToken();
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe("credenciais: validade recalculada (auditoria B-05)", () => {
+  it("recarrega depois de 1 hora, sem congelar dias restantes e avisos", () => {
+    let clock = 0;
+    let loads = 0;
+    const store = createCredentialStore(
+      { certPath: "a", keyPath: "b" },
+      (_paths, now) => {
+        loads++;
+        return { cert: "c", key: "k", info: { validFrom: new Date(0), validTo: new Date(100 * 86_400_000), daysLeft: Math.floor((100 * 86_400_000 - (now ?? 0)) / 86_400_000), warnings: [] } };
+      },
+      () => clock
+    );
+    expect(store.get().info.daysLeft).toBe(100);
+    clock = 30 * 60 * 1000;
+    store.get();
+    expect(loads).toBe(1);
+    clock = 2 * 86_400_000;
+    expect(store.get().info.daysLeft).toBe(98);
+    expect(loads).toBe(2);
   });
 });
 

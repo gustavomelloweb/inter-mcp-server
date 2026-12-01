@@ -105,3 +105,24 @@ const ROTULOS: Record<string, string> = {
 export function situacaoLabel(code: string): string {
   return ROTULOS[code] ?? code;
 }
+
+/** CRC16-CCITT-FALSE (polinômio 0x1021, inicial 0xFFFF), usado no BR Code do Pix. */
+export function crc16(text: string): string {
+  let crc = 0xffff;
+  for (const byte of Buffer.from(text, "utf8")) {
+    crc ^= byte << 8;
+    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc.toString(16).toUpperCase().padStart(4, "0");
+}
+
+/**
+ * Pix copia e cola (BR Code EMV): começa em "000201", termina em "6304" + CRC16 válido, só ASCII
+ * imprimível e sem crase (é exibido como código). Qualquer outra coisa é recusada (auditoria M-02).
+ */
+export function isValidBrCode(payload: string): boolean {
+  if (!/^000201[\x20-\x5F\x61-\x7E]{8,600}$/.test(payload)) return false;
+  const match = /6304([0-9A-Fa-f]{4})$/.exec(payload);
+  if (!match) return false;
+  return crc16(payload.slice(0, -4)) === (match[1] ?? "").toUpperCase();
+}
