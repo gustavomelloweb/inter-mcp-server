@@ -108,8 +108,7 @@ const ORDENAR_POR = {
   vencimento: "DATA_VENCIMENTO",
   emissao: "DATA_EMISSAO",
   valor: "VALOR",
-  situacao: "STATUS",
-  seu_numero: "IDENTIFICADOR"
+  situacao: "STATUS"
 } as const;
 
 const filtroShape = {
@@ -217,7 +216,7 @@ export function registerCobrancaTools(server: McpServer, deps: ServerDeps): void
       ].join("\n"),
       inputSchema: z.strictObject({
         ...filtroShape,
-        ordenar_por: z.enum(["vencimento", "emissao", "valor", "pagador", "situacao", "seu_numero"]).default("vencimento").describe("Ordenação"),
+        ordenar_por: z.enum(["vencimento", "emissao", "valor", "pagador", "situacao"]).default("vencimento").describe("Ordenação"),
         ordem: z.enum(["asc", "desc"]).default("asc").describe("Crescente (asc) ou decrescente (desc)"),
         pagina: z.number().int().min(0).max(10_000).default(0).describe("Página (começa em 0)"),
         itens_por_pagina: z.number().int().min(1).max(100).default(50).describe("Itens por página (1-100)"),

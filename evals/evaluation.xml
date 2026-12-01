@@ -1,0 +1,48 @@
+<!--
+  Avaliações do inter-mcp-server v0.1.0 (método da Anthropic, references/anthropic-mcp-builder/evaluation.md).
+  Ambiente: SANDBOX do Inter, integração "Perfex Velosite" (válida até 2026-12-30), dados verificados em 2026-12-01.
+  Todas só leitura. Estabilidade: os dados vêm da homologação do módulo Perfex; novas emissões no sandbox
+  podem mudar as respostas 1-6, 8 e 9. Reverificar antes de rodar depois de 2026-12-30 (nova integração = novos dados).
+-->
+<evaluation>
+  <qa_pair>
+    <question>No Banco Inter (sandbox), quantas cobranças com vencimento entre 01/12/2026 e 31/12/2026 estão canceladas?</question>
+    <answer>16</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Somando as cobranças com vencimento em dezembro de 2026 que já foram recebidas, qual o valor total recebido, em reais? Responda só o número com duas casas e vírgula.</question>
+    <answer>730,00</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Existe exatamente uma cobrança ainda a receber com vencimento em dezembro de 2026. Qual é o "seu número" dela?</question>
+    <answer>35-1</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Entre as cobranças recebidas com vencimento em dezembro de 2026, qual o maior valor nominal, em reais? Responda só o número com duas casas e vírgula.</question>
+    <answer>180,00</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Quantas cobranças com vencimento em dezembro de 2026 têm como pagadora "Maria Sandbox"?</question>
+    <answer>3</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Qual a data de vencimento da cobrança cujo "seu número" é 35-1? Responda no formato AAAA-MM-DD.</question>
+    <answer>2026-12-07</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Qual o percentual de multa configurado na cobrança cujo "seu número" é 36-1? Responda só o número.</question>
+    <answer>5</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Qual a soma dos valores nominais das cobranças canceladas com vencimento em 08/12/2026, em reais? Responda só o número com duas casas e vírgula.</question>
+    <answer>232,50</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Quantas cobranças com vencimento em 14/12/2026 já foram recebidas?</question>
+    <answer>3</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Qual o saldo disponível agora na conta do Inter (sandbox), em reais? Responda só o número com duas casas e vírgula, sem separador de milhar.</question>
+    <answer>9999,55</answer>
+  </qa_pair>
+</evaluation>
