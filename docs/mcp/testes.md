@@ -65,3 +65,8 @@ Nenhum teste automatizado toca a rede. Os pares certificado/chave dos testes sã
 - `test/http-client.test.ts`: `Accept` inclui `application/problem+json`.
 - Total: 277 testes; mutações 83/83.
 - Teste real no sandbox: ver revisoes/wave-4.md.
+
+## v0.3.0 (Waves 5 e 6)
+- `test/emissao.test.ts`: CPF/CNPJ, registro por nível, 15 entradas adversariais (CPF, UF, CEP, campos extras, valor, casas decimais, multa, mensagem com link/e-mail/telefone/quebra de linha, 6 linhas, campo livre), teto padrão e configurável, vencimento passado, seu_numero repetido (ativo e encerrado), prévia completa, corpo exato do POST, token de escrita só na escrita, replay e argumento alterado, multa/juros ausentes e PJ, 5xx com e sem cobrança encontrada, 400, elicitation aceite/recusa, produção sem elicitation, log sem dados pessoais; alterar: campos obrigatórios, teto, situações, prévia antes → depois, PATCH só com o que muda, nada muda, código divergente, 5xx.
+- `test/cancelamento.test.ts`: códigos oficiais do motivo.
+- Total: 321 testes; mutações 101/101. Teste real no sandbox: ver revisoes/wave-5-6.md.
