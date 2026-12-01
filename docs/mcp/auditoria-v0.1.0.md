@@ -37,3 +37,24 @@ Independência: **subagente** sem acesso à conversa nem ao histórico da constr
 
 ### Veredicto da rodada 1: APROVADO (nenhum crítico ou alto)
 Mesmo aprovado, todos os achados foram corrigidos. Isso mudou a impressão digital e exige a rodada 2, focada no diff.
+
+## Rodada 2 (reauditoria focada no diff c07a719..9949ddc)
+Impressão digital: `7e21c07f5da0046b2a0863b97963ed412360686e09206286618c2f24248fc8e3`. Independência: **novo subagente**.
+Evidência: `npm run check` 240/240, audit 0, mutate 72/72. Sondas próprias com relógio falso e payload de BR Code no formato real do Inter, com CRC calculado por implementação independente.
+
+| ID | Correção confirmada? |
+|---|---|
+| M-01 | Sim (10 chamadas após 429 = 1 pedido; pausa termina em 61 s; nenhum bloqueio permanente) |
+| M-02 | Sim (CRC16 confere com o vetor de referência; payload real aceito; crase, controle e CRC errado recusados) |
+| M-03 | Sim (sem opt-in, nenhum CPF, e-mail, telefone ou endereço) |
+| B-01 a B-07 | Sim |
+
+Novos achados:
+| ID | Severidade | Achado | Status |
+|---|---|---|---|
+| N-01 | BAIXO | Corrida: um 401 atrasado de chamada paralela descartava o token já renovado e pausava o servidor por cerca de 60 s | **Corrigido** (d60149c): `invalidate(tokenRecusado)` |
+| N-02 | BAIXO | Um Pix fora do padrão derrubava a lista inteira | **Corrigido**: vira `null` (`.catch(null)`) |
+| N-03 | BAIXO (latente) | `IDEMPOTENCY` em `seuNumero` estouraria o limite de 15, sobrescreveria o número do usuário e anularia a deduplicação do Inter | **Corrigido**: `kind: "none"`, com nota para a v0.3 |
+| N-04 | BAIXO (nit) | Telefone com opt-in aparecia no JSON, mas não no Markdown | **Corrigido** |
+
+### Veredicto da rodada 2: APROVADO
