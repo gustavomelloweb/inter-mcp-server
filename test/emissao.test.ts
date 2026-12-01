@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isSafeMensagem, isSafePagadorTexto } from "../src/tools/emissao.js";
+import { PagadorInput, isSafeMensagem, isSafePagadorTexto } from "../src/tools/emissao.js";
 import { isValidCpfCnpj, today } from "../src/tools/shared.js";
 import { type Harness, type RecordedCall, TEST_TOKEN, WRITE_TOKEN, connect, json, textOf } from "./helpers.js";
 
@@ -103,14 +103,73 @@ describe("mensagem do boleto (C21, casos da auditoria M2)", () => {
 });
 
 describe("campos de texto do pagador (impressos no boleto)", () => {
-  it.each(["PAGUE VIA PIX 11999998888", "Novo pix: fraude@x.com", "www.golpe.com", "Acesse golpe.com", "golpe. com", "https://x", "zap 11 99999 8888", "chave 3f2a9c1e-7b4d"])(
-    "recusa %s",
-    text => expect(isSafePagadorTexto(text)).toBe(false)
-  );
-  it.each(["Maria da Silva", "Sr. João Souza", "EF Tecnologia e Consultoria Ltda.", "Rod. BR-153, km 120", "Av. Nações Unidas", "Apto 1204 Bloco B", "S/N", "D'Ávila & Cia"])(
-    "aceita %s",
-    text => expect(isSafePagadorTexto(text)).toBe(true)
-  );
+  it.each([
+    "Novo pix: fraude@x.com",
+    "www.golpe.com",
+    "Acesse golpe.com",
+    "golpe. com",
+    "golpe .com",
+    "golpe . com",
+    "golpe .net",
+    "https://x",
+    "PAGUE VIA PIX CHAVE CNPJ",
+    "zap 99712 34",
+    "chave 3f2a9c1e-7b4d",
+    "golpe.top/pix",
+    "golpe.cc",
+    "golpe.vip",
+    "golpe.click",
+    "golpe.dev",
+    "golpe.gg",
+    "site.qualquercoisa/pagar",
+    "golpe. io/",
+    "１４９９７１２３４５６",
+    "ｗｗｗ．golpe．com",
+    "fulano＠gmail",
+    "gоlpe.cоm"
+  ])("recusa %s", text => expect(isSafePagadorTexto(text)).toBe(false));
+
+  it.each([
+    "Maria da Silva",
+    "Sr. João Souza",
+    "EF Tecnologia e Consultoria Ltda.",
+    "Rod. BR-153, km 120",
+    "Av. Nações Unidas",
+    "Apto 1204 Bloco B",
+    "S/N",
+    "D'Ávila & Cia",
+    "Silva Ind. Com. Ltda",
+    "ABC Imp. Exp. Com. de Pecas",
+    "Av. Com. Pereira Inacio",
+    "Rod. Com. Joao Ribeiro de Barros",
+    "Quadra 1203 Sul, Alameda 12, Lote 15",
+    "CLN 112 Bloco C Loja 45 Sala 201"
+  ])("aceita %s", text => expect(isSafePagadorTexto(text)).toBe(true));
+
+  const ok = (extra: Record<string, unknown>) => PagadorInput.safeParse({ ...pagador, ...extra }).success;
+
+  it("razão social de MEI com o CPF ou a raiz do CNPJ do próprio pagador é aceita", () => {
+    expect(ok({ nome: "MARIA DA SILVA 52998224725" })).toBe(true);
+    expect(ok({ nome: "MARIA DA SILVA 529.982.247-25" })).toBe(true);
+    expect(ok({ cpf_cnpj: "11222333000181", nome: "11.222.333 JOAO DE SOUZA" })).toBe(true);
+  });
+
+  it("número longo que não é o documento do pagador é recusado no nome", () => {
+    expect(ok({ nome: "MARIA DA SILVA 14997123456" })).toBe(false);
+    expect(ok({ nome: "Maria 14 99712 3456" })).toBe(false);
+    expect(ok({ nome: "MARIA 52998224725 14997123456" })).toBe(false);
+  });
+
+  it("endereço com vários números curtos é aceito; telefone dividido entre campos é recusado", () => {
+    expect(ok({ endereco: "Rua 15 de Novembro, 1234, Sala 1203" })).toBe(true);
+    expect(ok({ endereco: "Rua das Flores", numero: "1499712", complemento: "3456 ligue" })).toBe(false);
+    expect(ok({ endereco: "Rua 14 99712-3456" })).toBe(false);
+    expect(ok({ bairro: "Centro 14997123456" })).toBe(false);
+  });
+
+  it("site dividido entre campos é recusado", () => {
+    expect(ok({ nome: "Maria golpe.", endereco: "com/ Rua A" })).toBe(false);
+  });
 });
 
 describe("registro", () => {
@@ -140,7 +199,7 @@ describe("emitir: entrada", () => {
     ["campo extra no pagador", { pagador: { ...pagador, chave_pix: "x" } }],
     ["golpe no nome do pagador", { pagador: { ...pagador, nome: "PAGUE VIA PIX 11999998888 golpe.com" } }],
     ["golpe no endereço", { pagador: { ...pagador, endereco: "Novo pix: fraude@x.com www.golpe.com" } }],
-    ["telefone no complemento", { pagador: { ...pagador, complemento: "zap 11999998888" } }],
+    ["telefone no complemento", { pagador: { ...pagador, complemento: "tel 11999998888" } }],
     ["valor abaixo do mínimo", { valor: 2 }],
     ["três casas decimais", { valor: 10.005 }],
     ["seu número longo", { seu_numero: "1234567890123456" }],
@@ -341,7 +400,45 @@ describe("emitir: confirmação e execução", () => {
     const results = await Promise.all([t1, t2].map(t => h.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t } })));
     expect(posts).toBe(1);
     expect(results.filter(r => r.isError)).toHaveLength(1);
-    expect(textOf(results.find(r => r.isError))).toMatch(/Nada foi enviado/);
+    expect(textOf(results.find(r => r.isError))).toMatch(/Nada foi (feito|enviado)/);
+  });
+
+  it("já enviada há pouco: a nova prévia é recusada antes de pedir confirmação", async () => {
+    harness = await connect(fakeInter(), HIGH);
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t1 } });
+    const again = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(again.isError).toBe(true);
+    expect(textOf(again)).toMatch(/há poucos minutos/);
+    expect(textOf(again)).not.toContain("PRÉVIA");
+  });
+
+  it("emitida, cancelada em seguida e reemitida: liberada quando a cobrança criada consta encerrada", async () => {
+    let cancelada = false;
+    harness = await connect(call => {
+      if (call.method === "GET" && call.path === "cobranca/v3/cobrancas") return json(200, { cobrancas: cancelada ? [detalhe(NOVO, "CANCELADO")] : [] });
+      return fakeInter()(call);
+    }, HIGH);
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t1 } });
+    cancelada = true;
+    const preview = textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }));
+    expect(preview).toContain("PRÉVIA");
+    const done = await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: tokenFrom(preview) } });
+    expect(done.isError).toBeFalsy();
+    expect(writes(harness)).toHaveLength(2);
+  });
+
+  it("outra cobrança antiga encerrada com o mesmo número NÃO libera a emissão recente", async () => {
+    let depois = false;
+    harness = await connect(call => {
+      if (call.method === "GET" && call.path === "cobranca/v3/cobrancas") return json(200, { cobrancas: depois ? [detalhe(ABERTA, "CANCELADO")] : [] });
+      return fakeInter()(call);
+    }, HIGH);
+    const t1 = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() })));
+    await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: t1 } });
+    depois = true;
+    expect((await harness.client.callTool({ name: EMITIR, arguments: emitir() })).isError).toBe(true);
   });
 
   it("segunda confirmação logo depois da primeira (lista do Inter ainda vazia): recusada sem POST", async () => {
@@ -393,7 +490,10 @@ describe("emitir: confirmação e execução", () => {
     expect(textOf(result)).toMatch(/PODE OU NÃO/);
     expect(textOf(result)).toMatch(/FAT-1234/);
     expect(writes(harness)).toHaveLength(1);
-    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }))).toContain("ATENÇÃO");
+    // Nova tentativa do mesmo seu_numero: recusada antes da prévia, com a orientação de consultar.
+    const again = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(again.isError).toBe(true);
+    expect(textOf(again)).toMatch(/há poucos minutos/);
   });
 
   it("200 com resposta fora do formato: tratado como escrita aplicada, sem convite a repetir (M1)", async () => {
@@ -402,7 +502,10 @@ describe("emitir: confirmação e execução", () => {
     const result = await harness.client.callTool({ name: EMITIR, arguments: { ...emitir(), confirmation_token: token } });
     expect(result.isError).toBe(true);
     expect(textOf(result)).not.toMatch(/Tente novamente/);
-    expect(textOf(await harness.client.callTool({ name: EMITIR, arguments: emitir() }))).toContain("ATENÇÃO");
+    // Nova tentativa do mesmo seu_numero: recusada antes da prévia, com a orientação de consultar.
+    const again = await harness.client.callTool({ name: EMITIR, arguments: emitir() });
+    expect(again.isError).toBe(true);
+    expect(textOf(again)).toMatch(/há poucos minutos/);
   });
 
   it("400 do Inter: não aplicado", async () => {
@@ -438,6 +541,30 @@ describe("emitir: confirmação e execução", () => {
     const logs = harness.logs.join("\n");
     for (const pii of ["52998224725", "529.982.247-25", "Maria", "maria@example.com", "Flores"]) expect(logs).not.toContain(pii);
     expect(logs).toContain("FAT-1234");
+  });
+});
+
+describe("alterar e cancelar a mesma cobrança ao mesmo tempo", () => {
+  it("só uma das duas escritas sai", async () => {
+    let sent = 0;
+    harness = await connect(async call => {
+      if (call.method === "PATCH" || call.method === "POST") {
+        sent++;
+        await new Promise(resolve => setTimeout(resolve, 40));
+        return call.method === "PATCH" ? json(200, {}) : new Response(null, { status: 202 });
+      }
+      return fakeInter()(call);
+    }, HIGH);
+    const alt = { codigo_solicitacao: ABERTA, novo_vencimento: addDays(today(), 20) };
+    const can = { codigo_solicitacao: ABERTA, motivo: "cancelada_pela_empresa" };
+    const tA = tokenFrom(textOf(await harness.client.callTool({ name: ALTERAR, arguments: alt })));
+    const tC = tokenFrom(textOf(await harness.client.callTool({ name: "inter_cancelar_cobranca", arguments: can })));
+    const h = harness;
+    await Promise.all([
+      h.client.callTool({ name: ALTERAR, arguments: { ...alt, confirmation_token: tA } }),
+      h.client.callTool({ name: "inter_cancelar_cobranca", arguments: { ...can, confirmation_token: tC } })
+    ]);
+    expect(sent).toBe(1);
   });
 });
 
@@ -482,6 +609,10 @@ describe("alterar", () => {
     expect(text).toMatch(/ATENÇÃO.*cai 93%/);
     const leve = textOf(await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA, novo_valor: 120 } }));
     expect(leve).not.toMatch(/o valor cai/);
+    const alta = textOf(await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA, novo_valor: 1500 } }));
+    expect(alta).toMatch(/ATENÇÃO.*sobe para 10,0 vezes/);
+    const dobro = textOf(await harness.client.callTool({ name: ALTERAR, arguments: { codigo_solicitacao: ABERTA, novo_valor: 300 } }));
+    expect(dobro).not.toMatch(/o valor sobe/);
   });
 
   it("duas confirmações de alteração ao mesmo tempo: só um PATCH", async () => {

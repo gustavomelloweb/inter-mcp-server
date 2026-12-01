@@ -11,7 +11,7 @@ import { ApiError, apiPath } from "../http-client.js";
 import { formatMoney, parseUpstream, sanitizeExternalText, textResult } from "../output.js";
 import type { ServerDeps } from "../server.js";
 import { CobrancaCompletaSchema } from "./cobrancas.js";
-import { br, codigoSolicitacaoInput, maskDocument, situacaoLabel } from "./shared.js";
+import { br, codigoSolicitacaoInput, comTrava, maskDocument, situacaoLabel } from "./shared.js";
 
 export const TOOL_CANCELAR = "inter_cancelar_cobranca";
 
@@ -56,8 +56,6 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
   const { api, apiWrite, config, confirmations, logger } = deps;
   if (!isRiskAllowed("R3", config.writeLevel) || !apiWrite) return;
   const write = apiWrite;
-  /** Cancelamentos em curso neste processo: duas confirmações simultâneas da mesma cobrança não saem as duas. */
-  const emAndamento = new Set<string>();
 
   async function consultar(codigo: string, signal: AbortSignal) {
     const raw = await api.request({ method: "GET", path: apiPath("cobranca", "v3", "cobrancas", codigo), signal });
@@ -147,16 +145,12 @@ export function registerCancelamentoTools(server: McpServer, deps: ServerDeps): 
           ]
         },
         execute: async () => {
-          const chave = codigo.toLowerCase();
-          if (emAndamento.has(chave)) {
-            throw new ApiError(0, "Nada foi enviado: já existe um cancelamento em andamento para esta cobrança. Aguarde o resultado dele.", false, "not_applied");
+          // Mesma chave da alteração: cancelar e alterar a mesma cobrança ao mesmo tempo também não saem os dois.
+          const resultado = await comTrava(`cobranca:${codigo.toLowerCase()}`, cancelarAgora);
+          if (!resultado.executou) {
+            throw new ApiError(0, "Nada foi enviado: já existe uma operação em andamento para esta cobrança. Aguarde o resultado dela.", false, "not_applied");
           }
-          emAndamento.add(chave);
-          try {
-            return await cancelarAgora();
-          } finally {
-            emAndamento.delete(chave);
-          }
+          return resultado.valor;
         }
       });
 

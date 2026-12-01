@@ -174,3 +174,12 @@ Para usar o cancelamento, acrescente à integração do MCP "Emitir e cancelar c
 | R6 (baixa, não tratado) | Sem limite diário de quantidade/valor emitido | Aguardando o usuário definir os limites |
 | R7 (baixa) | Queda grande de valor sem destaque | Linha "ATENÇÃO" na prévia quando cai mais de 50% |
 | R8 (baixa, aceito) | Aviso de operação incerta some ao reiniciar o processo | A checagem no Inter continua valendo |
+
+## Auditoria independente do delta 0.3.2 (rodada 1: aprovado com ressalvas) → correções
+- **M1 (contornos do filtro do pagador)**: lista de caracteres permitidos (latinos, dígitos ASCII, pontuação simples); domínio colado, com espaço antes do ponto, "palavra.palavra/" com qualquer terminação e "dominio. com" no fim do texto; mais terminações; palavras pix/whats/zap/wpp/telegram; checagem do conjunto dos campos (site ou telefone dividido entre campos).
+- **M2 (falsos positivos)**: número longo medido pela maior sequência de dígitos (não pelo total); CPF ou raiz do CNPJ do próprio pagador no nome é aceito (MEI); "Ind. Com. Ltda" e "Av. Com. ..." aceitos; mensagens de erro dizem o que corrigir. Aceito: razão social com ".com" colado é recusada (escrever sem o ponto).
+- **B1**: seu_numero enviado há pouco é recusado ANTES da prévia; liberado quando a cobrança criada (mesmo código) consta encerrada.
+- **B2**: falha local antes do envio (certificado) deixa de virar "incerto".
+- **B3**: entradas vencidas de `emitidas` são removidas a cada consulta.
+- **B4**: diagnóstico só manda marcar a permissão com 400/401/403; outras falhas viram aviso.
+- **B5/B6**: trava no módulo (`comTrava` em shared.ts), com chave única por cobrança entre alterar e cancelar; alerta também para aumento acima de 2 vezes. `emitidas` continua no registro (stdio): numa migração para HTTP precisa de estado compartilhado. Aceito: duas alterações confirmadas em sequência geram dois PATCH (o segundo só é avisado em prévias novas).

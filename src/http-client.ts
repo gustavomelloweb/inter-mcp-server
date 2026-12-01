@@ -310,6 +310,8 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
             redirect: "error"
           });
         } catch (error) {
+          // Falha local antes de qualquer envio (ex.: certificado ilegível ou vencido): nada saiu, não é resultado incerto.
+          if (error instanceof ApiError && error.outcome === "not_applied") throw error;
           if (isRead && req.signal.aborted) throw new ApiError(0, "Chamada cancelada pelo cliente.", false, "read", { cause: error });
           const timedOut = error instanceof DOMException && error.name === "TimeoutError";
           deps.logger.warn("falha ao chamar a API", { method: req.method, path: url.pathname, attempt, timedOut });

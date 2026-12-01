@@ -11,7 +11,7 @@ import { ApiError, apiPath } from "../http-client.js";
 import { formatMoney, parseUpstream, safeTextInput, sanitizeExternalText, textResult } from "../output.js";
 import type { ServerDeps } from "../server.js";
 import { CobrancaCompletaSchema } from "./cobrancas.js";
-import { addDays, br, codigoSolicitacaoInput, dateInput, formatDocument, isValidCpfCnpj, situacaoLabel, today } from "./shared.js";
+import { addDays, br, codigoSolicitacaoInput, comTrava, dateInput, formatDocument, isValidCpfCnpj, situacaoLabel, today } from "./shared.js";
 
 export const TOOL_EMITIR = "inter_emitir_cobranca";
 export const TOOL_ALTERAR = "inter_alterar_cobranca";
@@ -56,46 +56,93 @@ const linhaMensagem = safeTextInput(1, 78).refine(isSafeMensagem, {
 });
 
 /**
- * Campos de texto do pagador também são impressos no boleto: sem links, e-mails nem números longos
- * (telefone, chave Pix). O número do imóvel, o CEP e o telefone têm campos próprios.
+ * Campos de texto do pagador também são impressos no boleto (anti-phishing, como a mensagem): só letras latinas,
+ * dígitos ASCII e pontuação simples; sem links, domínios, e-mails, chaves, pedidos de contato por outro canal
+ * nem números longos (telefone). CEP, telefone e CPF/CNPJ têm campos próprios.
  */
-const PAGADOR_LINK = /@|https?:|www\./i;
-// Domínio colado ("golpe.com") ou com espaço ("golpe. com"); com espaço, só terminações que não são
-// abreviações comuns em endereços e razões sociais ("Rod. BR", "Av. Me...").
-const PAGADOR_DOMINIO = /[A-Za-zÀ-ÿ0-9]\.(?:(com|br|net|org|io|app|site|xyz|me|co|ly|link|info|online|store|shop|pay)|\s+(com|net|org|app|site|xyz|link|info|online|store|shop))\b/i;
+const PAGADOR_CHARS = /^[A-Za-zÀ-ÖØ-öø-ÿ0-9 .,;:()&'"ºª°/+-]+$/;
+const TERMINACOES =
+  "com|br|net|org|io|app|site|xyz|me|co|ly|link|info|online|store|shop|pay|top|cc|vip|click|dev|tech|gg|digital|live|club|biz|tv|ai|to|us|bio|page|cloud";
+const PAGADOR_LINK = /https?:|www\s*\./i;
+/** "golpe.com" (colado) ou "golpe .com" / "golpe . com" (espaço antes do ponto). */
+const PAGADOR_DOMINIO = new RegExp(`(?:[A-Za-zÀ-ÿ0-9]\\.|\\s\\.\\s*)(?:${TERMINACOES})\\b`, "i");
+/** "golpe. com" no fim do texto ou seguido de "/": no meio do texto, "Ind. Com. Ltda" e "Av. Com. Pereira" são abreviações. */
+const PAGADOR_DOMINIO_ESPACO = new RegExp(`[A-Za-zÀ-ÿ0-9]\\.\\s+(?:${TERMINACOES})(?:\\s*/|\\s*$)`, "i");
+/** Qualquer "palavra.palavra/" é endereço de site, seja qual for a terminação. */
+const PAGADOR_CAMINHO = /[A-Za-zÀ-ÿ0-9]\.[A-Za-zÀ-ÿ]{2,}\s*\//;
 const PAGADOR_HEX = /[0-9a-f]{4,}-[0-9a-f]{4,}/i;
-const PAGADOR_MAX_DIGITOS = 7;
+const PAGADOR_CANAL = /\b(pix|whats|whatsapp|zap|wpp|telegram)\b/i;
+/** Maior sequência de dígitos aceita, ignorando espaço, ponto, hífen e parênteses entre eles (telefone tem 8 ou mais). */
+const PAGADOR_MAX_SEQUENCIA = 7;
 
-export function isSafePagadorTexto(texto: string): boolean {
-  if (PAGADOR_LINK.test(texto) || PAGADOR_DOMINIO.test(texto) || PAGADOR_HEX.test(texto)) return false;
-  return texto.replace(/\D/g, "").length <= PAGADOR_MAX_DIGITOS;
+export function maiorSequenciaDeDigitos(texto: string): number {
+  return Math.max(0, ...(texto.match(/\d(?:[\s.\-()]*\d)*/g) ?? []).map(trecho => trecho.replace(/\D/g, "").length));
 }
 
-const textoPagador = (min: number, max: number) =>
-  safeTextInput(min, max).refine(isSafePagadorTexto, { error: "sem links, e-mails, telefones, chaves ou números longos neste campo" });
+/** Regras de conteúdo (sem a de números longos, que depende do campo). */
+export function isSafePagadorTexto(texto: string): boolean {
+  return (
+    PAGADOR_CHARS.test(texto) &&
+    !PAGADOR_LINK.test(texto) &&
+    !PAGADOR_DOMINIO.test(texto) &&
+    !PAGADOR_DOMINIO_ESPACO.test(texto) &&
+    !PAGADOR_CAMINHO.test(texto) &&
+    !PAGADOR_HEX.test(texto) &&
+    !PAGADOR_CANAL.test(texto)
+  );
+}
 
-export const PagadorInput = z.strictObject({
-  cpf_cnpj: z
-    .string()
-    .transform(digits)
-    .pipe(z.string().refine(isValidCpfCnpj, { error: "CPF ou CNPJ inválido (confira os dígitos)" }))
-    .describe("CPF ou CNPJ do pagador (com ou sem pontuação)"),
-  nome: textoPagador(2, 100).describe("Nome ou razão social"),
-  email: z.email({ error: "e-mail inválido" }).max(100).describe("E-mail do pagador"),
-  endereco: textoPagador(2, 90).describe("Logradouro (rua, avenida...)"),
-  numero: textoPagador(1, 10).optional().describe("Número"),
-  complemento: textoPagador(1, 30).optional().describe("Complemento"),
-  bairro: textoPagador(2, 60).describe("Bairro"),
-  cidade: textoPagador(2, 60).describe("Cidade"),
-  uf: z.enum(UFS).describe("UF, ex.: SP"),
-  cep: z.string().transform(digits).pipe(z.string().regex(/^\d{8}$/, { error: "CEP com 8 dígitos" })).describe("CEP"),
-  telefone: z
-    .string()
-    .transform(digits)
-    .pipe(z.string().regex(/^\d{10,11}$/, { error: "telefone com DDD: 10 ou 11 dígitos" }))
-    .optional()
-    .describe("Telefone com DDD (opcional)")
-});
+/** As regras de conteúdo são aplicadas ao conjunto dos campos (ver os refines de PagadorInput). */
+const textoPagador = (min: number, max: number) => safeTextInput(min, max);
+
+/** Tira do nome o CPF/CNPJ do próprio pagador (razão social de MEI costuma trazer o CPF ou a raiz do CNPJ). */
+export function nomeSemDocumento(nome: string, cpfCnpj: string): string {
+  const soDigitos = nome.replace(/[.\-/]/g, "");
+  return [cpfCnpj, cpfCnpj.slice(0, 8)].reduce((texto, doc) => texto.split(doc).join(" "), soDigitos);
+}
+
+export const PagadorInput = z
+  .strictObject({
+    cpf_cnpj: z
+      .string()
+      .transform(digits)
+      .pipe(z.string().refine(isValidCpfCnpj, { error: "CPF ou CNPJ inválido (confira os dígitos)" }))
+      .describe("CPF ou CNPJ do pagador (com ou sem pontuação)"),
+    nome: textoPagador(2, 100).describe("Nome ou razão social"),
+    email: z.email({ error: "e-mail inválido" }).max(100).describe("E-mail do pagador"),
+    endereco: textoPagador(2, 90).describe("Logradouro (rua, avenida...), sem o número"),
+    numero: textoPagador(1, 10).optional().describe("Número"),
+    complemento: textoPagador(1, 30).optional().describe("Complemento"),
+    bairro: textoPagador(2, 60).describe("Bairro"),
+    cidade: textoPagador(2, 60).describe("Cidade"),
+    uf: z.enum(UFS).describe("UF, ex.: SP"),
+    cep: z.string().transform(digits).pipe(z.string().regex(/^\d{8}$/, { error: "CEP com 8 dígitos" })).describe("CEP"),
+    telefone: z
+      .string()
+      .transform(digits)
+      .pipe(z.string().regex(/^\d{10,11}$/, { error: "telefone com DDD: 10 ou 11 dígitos" }))
+      .optional()
+      .describe("Telefone com DDD (opcional)")
+  })
+  // Números longos: no nome, fora o CPF/CNPJ do próprio pagador; no endereço, somando logradouro, número e
+  // complemento (um telefone dividido entre campos sai inteiro no boleto).
+  .refine(p => maiorSequenciaDeDigitos(nomeSemDocumento(p.nome, p.cpf_cnpj)) <= PAGADOR_MAX_SEQUENCIA, {
+    path: ["nome"],
+    error: "o nome tem um número longo (telefone?): deixe só o nome ou a razão social"
+  })
+  .refine(p => maiorSequenciaDeDigitos([p.endereco, p.numero, p.complemento].filter(Boolean).join(" ")) <= PAGADOR_MAX_SEQUENCIA, {
+    path: ["endereco"],
+    error: "endereço, número e complemento juntos formam um número longo (telefone?): confira os campos"
+  })
+  .refine(p => [p.bairro, p.cidade].every(campo => maiorSequenciaDeDigitos(campo) <= PAGADOR_MAX_SEQUENCIA), {
+    path: ["bairro"],
+    error: "bairro ou cidade com número longo"
+  })
+  .refine(p => isSafePagadorTexto([p.nome, p.endereco, p.numero, p.complemento, p.bairro, p.cidade].filter(Boolean).join(" ")), {
+    path: ["nome"],
+    error:
+      "nome, endereço, bairro e cidade aceitam só texto simples: sem links, sites (ex.: nome.com: escreva sem o ponto), e-mails, chaves ou pedidos de contato por Pix/WhatsApp"
+  });
 
 export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void {
   const { api, apiWrite, config, confirmations, logger } = deps;
@@ -155,24 +202,21 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
   const refuse = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
 
   /**
-   * Travas por processo contra confirmações simultâneas ou em sequência rápida: a busca de duplicidade roda antes
-   * da emissão, então duas confirmações quase ao mesmo tempo passariam as duas. emAndamento: operações em curso;
-   * emitidas: seu_numero enviado ao Inter nos últimos 30 minutos (aceito ou com resultado incerto).
+   * seu_numero enviado ao Inter por este servidor nos últimos 30 minutos (aceito ou com resultado incerto): a busca de
+   * duplicidade roda antes do envio e a lista do Inter pode demorar a refletir, então duas confirmações em sequência
+   * passariam as duas. A entrada sai numa recusa clara do Inter ou quando a cobrança criada aparece encerrada.
+   * Fica no registro (stdio: um servidor por processo); numa migração para HTTP precisa ir para um estado compartilhado.
    */
-  const emAndamento = new Set<string>();
-  const emitidas = new Map<string, number>();
+  const emitidas = new Map<string, { at: number; codigo?: string }>();
   const JANELA_EMITIDAS_MS = 30 * 60 * 1000;
-  async function comTrava<T>(chave: string, fn: () => Promise<T>): Promise<T> {
-    if (emAndamento.has(chave)) {
-      throw new ApiError(0, "Nada foi enviado: já existe uma operação igual em andamento para esta cobrança. Aguarde o resultado dela.", false, "not_applied");
-    }
-    emAndamento.add(chave);
-    try {
-      return await fn();
-    } finally {
-      emAndamento.delete(chave);
-    }
-  }
+  const emitidaHaPouco = (chave: string) => {
+    for (const [key, entry] of emitidas) if (Date.now() - entry.at >= JANELA_EMITIDAS_MS) emitidas.delete(key);
+    return emitidas.get(chave);
+  };
+  const jaEnviada = (seuNumero: string) =>
+    `uma emissão com o seu_numero "${seuNumero}" já foi enviada ao Inter há poucos minutos por este MCP. Consulte com inter_listar_cobrancas antes de qualquer nova tentativa.`;
+  const ocupada = () =>
+    new ApiError(0, "Nada foi enviado: já existe uma operação em andamento para esta cobrança. Aguarde o resultado dela.", false, "not_applied");
 
   // ---------------------------------------------------------------- emitir
   server.registerTool(
@@ -238,6 +282,15 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
         return refuse(
           `Nada foi feito: já existe a cobrança "${args.seu_numero}" (${situacaoLabel(ativa.cobranca.situacao)}, ${formatMoney(ativa.cobranca.valorNominal)}, vence ${br(ativa.cobranca.dataVencimento)}, código ${ativa.cobranca.codigoSolicitacao}). Use outro seu_numero ou consulte a existente.`
         );
+      }
+
+      // Já enviada há pouco por este servidor: avisa ANTES da prévia. Se a cobrança criada já consta encerrada
+      // (ex.: emitida errada e cancelada em seguida), o seu_numero é liberado para a reemissão.
+      const recente = emitidaHaPouco(args.seu_numero.toUpperCase());
+      if (recente) {
+        const criada = existentes.find(item => item.cobranca.codigoSolicitacao === recente.codigo);
+        if (criada && ENCERRADAS.has(criada.cobranca.situacao)) emitidas.delete(args.seu_numero.toUpperCase());
+        else return refuse(`Nada foi feito: ${jaEnviada(args.seu_numero)}`);
       }
 
       const p = args.pagador;
@@ -306,20 +359,17 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
             ["Efeito", "cria uma cobrança real (boleto + Pix) que o pagador pode pagar; para desfazer, só cancelando"]
           ]
         },
-        execute: () => comTrava(`emitir:${chave}`, emitirAgora)
+        execute: async () => {
+          const resultado = await comTrava(`emitir:${chave}`, emitirAgora);
+          if (!resultado.executou) throw ocupada();
+          return resultado.valor;
+        }
       });
 
       async function emitirAgora() {
-          const anterior = emitidas.get(chave);
-          if (anterior !== undefined && Date.now() - anterior < JANELA_EMITIDAS_MS) {
-            throw new ApiError(
-              0,
-              `Nada foi enviado: uma emissão com o seu_numero "${args.seu_numero}" já foi enviada ao Inter há poucos minutos por este MCP. Consulte com inter_listar_cobrancas antes de qualquer nova tentativa.`,
-              false,
-              "not_applied"
-            );
-          }
-          emitidas.set(chave, Date.now());
+          // Marcado antes de qualquer espera: entre a checagem acima (antes da confirmação) e este ponto não há
+          // nenhum await, então outra confirmação ou encontra esta marca ou encontra a trava ocupada.
+          emitidas.set(chave, { at: Date.now() });
           let codigo: string | undefined;
           try {
             const raw = await write.request({ method: "POST", path: apiPath("cobranca", "v3", "cobrancas"), body, reference: args.seu_numero, signal });
@@ -345,6 +395,7 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
               { reference: args.seu_numero }
             );
           }
+          emitidas.set(chave, { at: Date.now(), codigo });
           logger.info("cobrança emitida", { tool: TOOL_EMITIR, env: config.mcpEnv, reference: args.seu_numero });
           const detalhe = await consultar(codigo, signal).catch(() => undefined);
           const situacao = detalhe ? situacaoLabel(detalhe.cobranca.situacao) : "não consultada";
@@ -441,10 +492,18 @@ export function registerEmissaoTools(server: McpServer, deps: ServerDeps): void 
             ...(mudaValor && (args.novo_valor ?? 0) < c.valorNominal / 2
               ? ([["ATENÇÃO", `o valor cai ${Math.round((1 - (args.novo_valor ?? 0) / c.valorNominal) * 100)}%: confira se é isso mesmo`]] as [string, string][])
               : []),
+            ...(mudaValor && (args.novo_valor ?? 0) > c.valorNominal * 2
+              ? ([["ATENÇÃO", `o valor sobe para ${((args.novo_valor ?? 0) / c.valorNominal).toFixed(1).replace(".", ",")} vezes o atual: confira se é isso mesmo`]] as [string, string][])
+              : []),
             ["Efeito", "o boleto e o Pix passam a valer com os novos dados; se outro sistema emitiu, atualize-o também"]
           ]
         },
-        execute: () => comTrava(`alterar:${codigo.toLowerCase()}`, alterarAgora)
+        execute: async () => {
+          // Mesma chave do cancelamento: alterar e cancelar a mesma cobrança ao mesmo tempo não saem os dois.
+          const resultado = await comTrava(`cobranca:${codigo.toLowerCase()}`, alterarAgora);
+          if (!resultado.executou) throw ocupada();
+          return resultado.valor;
+        }
       });
 
       async function alterarAgora() {

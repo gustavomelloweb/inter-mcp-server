@@ -447,3 +447,18 @@ describe("negociação de conteúdo", () => {
     expect(calls[0]?.headers.accept).toContain("application/problem+json");
   });
 });
+
+describe("falha local antes do envio numa escrita", () => {
+  it("erro 'não aplicado' vindo do fetch (ex.: certificado ilegível) não vira resultado incerto", async () => {
+    const api = createApiClient({
+      auth: fakeAuth(),
+      config,
+      logger: silentLogger(),
+      fetch: () => Promise.reject(new ApiError(0, "O certificado do Inter venceu.", false, "not_applied")),
+      allowPlaceholderUrls: true
+    });
+    const error = await failure(api.request({ method: "POST", path: "cobranca/v3/cobrancas", body: {}, signal: AbortSignal.timeout(5000) }));
+    expect(error.outcome).toBe("not_applied");
+    expect(error.message).not.toMatch(/PODE OU NÃO/);
+  });
+});

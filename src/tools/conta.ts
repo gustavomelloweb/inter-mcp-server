@@ -139,10 +139,17 @@ export function registerContaTools(server: McpServer, deps: ServerDeps): void {
           await inter.writeAuth.getToken();
           result.escrita = "permissão concedida (emitir, alterar e cancelar cobranças)";
         } catch (error) {
-          result.escrita = "recusada";
-          problemas.push(
-            `Escrita ligada (WRITE_LEVEL=high), mas o Inter não liberou o token de escrita: marque "Emitir e cancelar cobranças" na integração. ${error instanceof ApiError ? error.message : ""}`.trim()
-          );
+          const status = error instanceof ApiError ? error.status : 0;
+          if ([400, 401, 403].includes(status)) {
+            result.escrita = "recusada";
+            problemas.push(
+              `Escrita ligada (WRITE_LEVEL=high), mas o Inter não liberou o token de escrita: marque "Emitir e cancelar cobranças" na integração. ${error instanceof ApiError ? error.message : ""}`.trim()
+            );
+          } else {
+            // Limite de tokens, rede ou instabilidade: não dá para concluir nada sobre a permissão.
+            result.escrita = "não foi possível testar agora";
+            avisos.push(`Não foi possível testar a permissão de escrita agora. ${error instanceof ApiError ? error.message : ""}`.trim());
+          }
         }
       }
       result.observacao =

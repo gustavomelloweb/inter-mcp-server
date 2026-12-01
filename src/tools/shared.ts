@@ -145,3 +145,21 @@ export function isValidCpfCnpj(doc: string): boolean {
   const d2 = check(14, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
   return d1 === digits[12] && d2 === digits[13];
 }
+
+/** Operações de escrita em curso neste processo, por chave (ex.: "cobranca:<código>", "emitir:<SEU NÚMERO>"). */
+const travas = new Set<string>();
+
+/**
+ * Executa fn só se não houver outra operação com a mesma chave em andamento neste processo. Vive no módulo
+ * (não no registro das tools) para valer entre tools diferentes e entre instâncias do servidor no mesmo processo.
+ * Devolve undefined sem executar quando a chave está ocupada.
+ */
+export async function comTrava<T>(chave: string, fn: () => Promise<T>): Promise<{ executou: true; valor: T } | { executou: false }> {
+  if (travas.has(chave)) return { executou: false };
+  travas.add(chave);
+  try {
+    return { executou: true, valor: await fn() };
+  } finally {
+    travas.delete(chave);
+  }
+}

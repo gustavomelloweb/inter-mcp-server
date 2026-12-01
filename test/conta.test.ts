@@ -221,6 +221,19 @@ describe("diagnóstico com a escrita ligada", () => {
     }
   });
 
+  it("falha que não é recusa de credencial (limite de tokens) vira aviso, não 'marque a permissão'", async () => {
+    const writeAuth = { ...fakeAuth(), getToken: () => Promise.reject(new ApiError(429, "Muitos pedidos de token ao Inter no último minuto.", false, "read")) };
+    const h = await connect(() => json(200, []), { WRITE_LEVEL: "high" }, { writeAuth });
+    try {
+      const text = textOf(await h.client.callTool({ name: "inter_verificar_configuracao", arguments: {} }));
+      expect(text).toMatch(/não foi possível testar agora/);
+      expect(text).not.toMatch(/Emitir e cancelar cobranças/);
+      expect(text).toMatch(/: pronto/);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("sem escrita ligada, não testa nem mostra a linha de escrita", async () => {
     const h = await connect(() => json(200, []));
     try {
