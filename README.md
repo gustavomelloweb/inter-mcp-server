@@ -149,3 +149,7 @@ Documentação do projeto: `docs/mcp/` (enquadramento, dossiê da API, ameaças,
 ## Autor
 
 Velosite — contato@velosite.com.br. Veja CHANGELOG.md.
+
+## Licença
+
+MIT. Veja o arquivo LICENSE. Integração não oficial: não é afiliada nem endossada pelo Banco Inter.

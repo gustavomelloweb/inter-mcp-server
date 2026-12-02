@@ -4,6 +4,8 @@
   "description": "Servidor MCP para a API Banco Inter (gerado pelo velosite-mcp-builder)",
   "type": "module",
   "private": true,
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/gustavomelloweb/inter-mcp-server.git" },
   "bin": {
     "inter-mcp-server": "dist/index.js"
   },
