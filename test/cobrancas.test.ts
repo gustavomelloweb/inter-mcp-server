@@ -233,9 +233,9 @@ describe("inter_consultar_cobranca", () => {
   });
 
   it("telefone aparece no Markdown só com opt-in (N-04)", async () => {
-    harness = await connect(() => json(200, item({}, { ddd: "14", telefone: "999990000" })));
-    expect(textOf(await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO }))).not.toContain("999990000");
-    expect(textOf(await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO, incluir_dados_pagador: true }))).toContain("Telefone: 14 999990000");
+    harness = await connect(() => json(200, item({}, { ddd: "14", telefone: "991957576" })));
+    expect(textOf(await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO }))).not.toContain("991957576");
+    expect(textOf(await call("inter_consultar_cobranca", { codigo_solicitacao: CODIGO, incluir_dados_pagador: true }))).toContain("Telefone: 14 991957576");
   });
 });
 

@@ -243,7 +243,7 @@ describe("emitir: entrada", () => {
     ["multa absurda", { multa_percentual: 50 }],
     ["mensagem com link", { mensagem: ["Pague em https://golpe.example"] }],
     ["mensagem com e-mail", { mensagem: ["Dúvidas: fraude@example.com"] }],
-    ["mensagem com chave Pix/telefone", { mensagem: ["Pix 14 99999-0000"] }],
+    ["mensagem com chave Pix/telefone", { mensagem: ["Pix 14 99195-7576"] }],
     ["mensagem em várias linhas num item", { mensagem: ["linha 1\nlinha 2"] }],
     ["seis linhas", { mensagem: ["a", "b", "c", "d", "e", "f"] }],
     ["telefone dividido entre linhas (N1)", { mensagem: ["Ligue 11 9999", "9999 apos as 18h"] }],
@@ -372,7 +372,7 @@ describe("emitir: confirmação e execução", () => {
 
   it("com o token: um POST com o corpo exato, token de ESCRITA; replay recusado", async () => {
     harness = await connect(fakeInter(), HIGH);
-    const a = emitir({ multa_percentual: 2, juros_percentual_mes: 1, mensagem: ["Fatura 1234", "Obrigado"], pagador: { ...pagador, telefone: "(14) 99999-0000" } });
+    const a = emitir({ multa_percentual: 2, juros_percentual_mes: 1, mensagem: ["Fatura 1234", "Obrigado"], pagador: { ...pagador, telefone: "(14) 99195-7576" } });
     const token = tokenFrom(textOf(await harness.client.callTool({ name: EMITIR, arguments: a })));
     const done = await harness.client.callTool({ name: EMITIR, arguments: { ...a, confirmation_token: token } });
     expect(done.isError).toBeFalsy();
@@ -397,7 +397,7 @@ describe("emitir: confirmação e execução", () => {
         uf: "SP",
         cep: "17010000",
         ddd: "14",
-        telefone: "999990000"
+        telefone: "991957576"
       },
       multa: { codigo: "PERCENTUAL", taxa: 2 },
       mora: { codigo: "TAXAMENSAL", taxa: 1 },
