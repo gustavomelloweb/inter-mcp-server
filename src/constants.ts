@@ -7,7 +7,7 @@ export const SERVICE_NAME = "inter";
 export const SERVICE_DISPLAY_NAME = "Banco Inter";
 export const SERVER_NAME = "inter-mcp-server";
 /** Mantenha igual ao package.json (o teste de sanidade confere). */
-export const SERVER_VERSION = "0.3.4";
+export const SERVER_VERSION = "0.3.5";
 
 /**
  * Variável de ambiente do segredo principal: o client secret da integração do Inter.

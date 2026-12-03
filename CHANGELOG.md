@@ -2,6 +2,24 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versionamento: [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.5] - 2026-12-03
+
+### Fixed
+- `inter_consultar_extrato` falhava em produção com "A API devolveu o extrato num formato inesperado" e não mostrava nenhuma movimentação: o contrato de cada transação era rígido demais e um único campo fora do padrão derrubava a página inteira. Agora cada transação é validada sozinha:
+  - só `tipoOperacao` (C/D, também crédito/débito por extenso e em qualquer caixa) e `valor` (texto ou número, até 2 casas e abaixo de 1 trilhão) são essenciais; se um deles falha, só aquela transação fica de fora, com aviso no retorno e os totais sem ela;
+  - valor negativo é aceito só numa saída (vale o valor absoluto); numa entrada, a transação é descartada com aviso, em vez de inverter os totais;
+  - `idTransacao`, `tipoTransacao`, datas, `titulo` e `descricao` são tolerantes: datas em DD/MM/AAAA viram AAAA-MM-DD (e são conferidas no calendário), tipos como "Pix recebido" viram `PIX_RECEBIDO`, e o que continuar fora do padrão aparece vazio, também com aviso;
+  - metadados de paginação em texto são aceitos e ilegíveis geram aviso; a continuação vem de `ultimaPagina`, `totalPaginas` ou, na falta deles, `totalElementos`; sem nenhum metadado, página cheia (contando as transações descartadas) aparece como "pode haver mais"; `transacoes: null` é página vazia;
+  - página sem nenhuma movimentação legível continua indicando a próxima página, e página vazia depois da primeira fala da página, não do período inteiro.
+- Erro de formato (em qualquer tool) agora diz qual campo falhou e por quê, por exemplo `transacoes[3].tipoTransacao (formato fora do padrão)`, sem nunca mostrar o valor recebido; chaves fora do padrão de nome de campo aparecem como `<chave>`. O log registra os mesmos caminhos.
+
+### Security
+- Título e descrição do extrato: o texto inteiro é sanitizado (sem invisíveis), os segredos do servidor (client id, client secret, tokens de leitura e de escrita) são redigidos em qualquer caixa e só então o texto é cortado. Se ainda sobrar um segredo disfarçado (espaços entre os caracteres, fullwidth, acentos, percent-encoding), o campo é esvaziado com aviso. `idTransacao` e `tipoTransacao` que contenham um segredo viram vazio.
+- `idTransacao` aceita só letras, dígitos e `. _ : -`; `tipoTransacao` passa por `markdownSafe` na saída em Markdown.
+- O teste adversarial do extrato nunca chegava a renderizar a saída (o texto hostil derrubava a página pelo limite antigo de 5.000 caracteres); agora ele também exige que a saída seja renderizada.
+- Auditoria independente em duas rodadas, ambas aprovadas sem achados críticos ou altos; os médios e baixos foram corrigidos nesta versão, exceto a listagem de cobranças (próxima versão). Ver `docs/mcp/auditoria-v0.3.5.md`.
+- `npm run mutate`: 160 mutações executadas, 22 novas cobrindo as proteções do extrato e da mensagem de erro.
+
 ## [0.3.4] - 2026-12-01
 
 ### Changed

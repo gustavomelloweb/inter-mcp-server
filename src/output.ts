@@ -157,6 +157,51 @@ export function capMarkdown(text: string, limit: number = CHARACTER_LIMIT): stri
   return text.length <= limit ? text : `${truncateCodePoints(text, limit - notice.length)}${notice}`;
 }
 
+/**
+ * Caminho de um campo no formato que o usuário lê: transacoes[3].tipoTransacao.
+ * Só nomes do contrato e posições: nunca o conteúdo do campo.
+ */
+export function formatIssuePath(path: readonly PropertyKey[]): string {
+  if (path.length === 0) return "(raiz)";
+  return path
+    .map((part, index) => {
+      if (typeof part === "number") return `[${part}]`;
+      // Chave fora do padrão de nome de campo pode vir do upstream (z.record): nunca entra na mensagem.
+      const name = typeof part === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(part) ? part : "<chave>";
+      return `${index === 0 ? "" : "."}${name}`;
+    })
+    .join("");
+}
+
+/**
+ * Motivo curto e em português de uma divergência do Zod, montado só com o código do erro e o que o
+ * contrato esperava. Nunca usa a mensagem do Zod nem o valor recebido (pode ser dado pessoal).
+ * "ausente" exige safeParse com reportInput: true (o valor fica só no objeto do erro, nunca na saída).
+ */
+export function describeIssue(issue: z.core.$ZodIssue): string {
+  if ("input" in issue && issue.input === undefined) return "ausente";
+  switch (issue.code) {
+    case "invalid_type":
+      return `tipo inesperado, esperado ${issue.expected}`;
+    case "invalid_format":
+    case "invalid_union":
+      return "formato fora do padrão";
+    case "invalid_value":
+      return "valor fora da lista aceita";
+    case "too_big":
+      return "grande demais";
+    case "too_small":
+      return "pequeno demais";
+    default:
+      return "não passou na validação";
+  }
+}
+
+/** Divergência pronta para mensagem e log: "caminho (motivo)", sem valores. */
+export function formatIssue(issue: z.core.$ZodIssue, prefix: readonly PropertyKey[] = []): string {
+  return `${formatIssuePath([...prefix, ...issue.path])} (${describeIssue(issue)})`;
+}
+
 /** Erro de contrato: a API devolveu algo fora do formato esperado. */
 export class UpstreamShapeError extends Error {
   /** Em escritas: a API aceitou (resposta de sucesso). */
@@ -167,8 +212,9 @@ export class UpstreamShapeError extends Error {
     write: boolean,
     readonly reference?: string
   ) {
+    const campos = issues.length > 0 ? ` Campos: ${issues.slice(0, 5).join("; ")}${issues.length > 5 ? `; e mais ${issues.length - 5}` : ""}.` : "";
     super(
-      `A API devolveu ${what} num formato inesperado. ` +
+      `A API devolveu ${what} num formato inesperado.${campos} ` +
         (write
           ? "A API ACEITOU a operação (resposta de sucesso), mas o retorno veio fora do formato. Não repita; consulte o estado." +
             (reference ? ` Referência da operação: ${reference}.` : "")
@@ -180,8 +226,8 @@ export class UpstreamShapeError extends Error {
 }
 
 /**
- * Valida o dado da API contra o contrato. Em divergência, registra os detalhes no log e lança
- * UpstreamShapeError com mensagem curta para o modelo. Em escritas, use write: true e passe reference.
+ * Valida o dado da API contra o contrato. Em divergência, registra no log o caminho e o motivo de cada campo
+ * (sem valores) e lança UpstreamShapeError com os mesmos campos na mensagem. Em escritas, use write: true e passe reference.
  */
 export function parseUpstream<S extends z.ZodType>(
   schema: S,
@@ -189,9 +235,9 @@ export function parseUpstream<S extends z.ZodType>(
   what: string,
   options: { logger?: Logger; write?: boolean; reference?: string } = {}
 ): z.infer<S> {
-  const parsed = schema.safeParse(raw);
+  const parsed = schema.safeParse(raw, { reportInput: true });
   if (parsed.success) return parsed.data;
-  const issues = parsed.error.issues.slice(0, 10).map(issue => `${issue.path.join(".") || "(raiz)"}: ${issue.message}`);
+  const issues = parsed.error.issues.slice(0, 10).map(issue => formatIssue(issue));
   options.logger?.error("resposta da API fora do contrato", { what, issues });
   throw new UpstreamShapeError(what, issues, options.write ?? false, options.reference);
 }

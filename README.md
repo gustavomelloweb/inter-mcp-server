@@ -56,7 +56,7 @@ Fora do escopo: emissão em lote, desconto, editar pagador/multa/juros depois de
 
 ## 2. Instalar no Claude Desktop (pacote .mcpb)
 
-1. Dê dois cliques em `inter-mcp-server-v0.3.3.mcpb` (ou arraste para a janela do Claude Desktop; ou *Settings → Extensions → Advanced settings → Install Extension*).
+1. Dê dois cliques em `inter-mcp-server-v0.3.5.mcpb` (ou arraste para a janela do Claude Desktop; ou *Settings → Extensions → Advanced settings → Install Extension*).
 2. Preencha a tela de configuração:
 
 | Campo | O que colocar |
@@ -124,6 +124,7 @@ Atenção: nesse modo o client secret fica em texto no arquivo de configuração
 | "certificado venceu" | Validade expirada | Gere novo certificado na integração e atualize os arquivos |
 | "limita a 5 pedidos de token por minuto" | Muitos reinícios ou outro sistema usando a mesma integração | Aguarde 1 minuto |
 | Extrato com datas antigas no sandbox | Dados fictícios do ambiente de testes do Inter | Normal no sandbox |
+| Extrato com "Atenção: ... ficaram de fora" ou "campos fora do formato" | O Inter mandou um campo num formato que o MCP não reconhece; as demais movimentações aparecem normalmente | Confira a movimentação citada no Internet Banking e envie o caminho do campo (ex.: `transacoes[3].valor`) para revisar a integração |
 
 ## Rotação e revogação
 

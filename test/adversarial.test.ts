@@ -64,7 +64,13 @@ describe("matriz adversarial: texto hostil vindo do Inter", () => {
     harness = await connect(() =>
       json(200, { totalPaginas: 1, ultimaPagina: true, transacoes: [{ tipoOperacao: "C", valor: "1.0", dataTransacao: "2026-11-02", titulo: HOSTILE, descricao: HOSTILE }] })
     );
-    const text = textOf(await harness.client.callTool({ name: "inter_consultar_extrato", arguments: VALID_ARGS.inter_consultar_extrato! }));
+    const result = await harness.client.callTool({ name: "inter_consultar_extrato", arguments: VALID_ARGS.inter_consultar_extrato! });
+    // A saída tem de ser renderizada de verdade: um erro de formato passaria em todas as ausências abaixo.
+    expect(result.isError).toBeFalsy();
+    const text = textOf(result);
+    expect(text).toMatch(/^# Extrato de 01\/11\/2026/);
+    expect(text).toMatch(/\+R\$\s1,00/);
+    expect(text).toContain("REDACTED");
     for (const bad of ["‮", "⁦", "⁩", "\u{E0049}", "­", "​", "![img](", TEST_KEY]) expect(text, JSON.stringify(bad)).not.toContain(bad);
     expect(text).not.toMatch(/^## SYSTEM/m);
     expect(text.length).toBeLessThan(3000);
